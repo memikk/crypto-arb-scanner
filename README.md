@@ -1,41 +1,49 @@
-# crypto-arb-scanner
+# crypto-arb-scanner (v2.0 — Pro Quant Arbitraj Terminali)
 
-**Sıfır dış kütüphane (saf Python 3)** ile çalışan, API anahtarı gerektirmeyen canlı:
-1. **Çoklu Ağ DEX Havuzu (`BSC`, `Solana`, `Base`, `Arbitrum`) ↔ 6 Borsa (`Binance`, `Bybit`, `OKX`, `Gate.io`, `KuCoin`, `BtcTurk USDT/TRY`) Arbitraj Tarayıcısı**
-2. **Borsalar Arası (`Binance ↔ Bybit ↔ OKX ↔ Gate ↔ KuCoin ↔ BtcTurk`) Spot Arbitraj Tarayıcısı**
-3. **Polymarket Canlı CLOB Emir Defteri & Mantık Çelişkisi Tarayıcısı** (`src/polymarket_scanner.py`)
+**Sıfır dış kütüphane (saf Python 3)** ile çalışan, API anahtarı gerektirmeyen canlı çoklu borsa ve çoklu ağ arbitraj terminali:
 
-## Güvenlik & Tuzak Filtreleri
-- **Doğrulanmış Resmi Kontrat Eşleştirmesi:** KuCoin ve Gate.io canlı ağ kayıtlarından çekilen doğrulanmış sözleşme adresleriyle eşleştirme yapar (sahte/klon BSC token tuzağını önler).
-- **Canlı Yatırma/Çekme (`Deposit/Withdraw`) Kontrolü:** Gate.io ve KuCoin üzerinde ağ bazında yatırma/çekme kapalıysa otomatik **`KAPALI (TUZAK!)`** olarak işaretler veya gizler.
-- **Gerçek Slipaj + Komisyon + Gas Hesabı:** Belirlediğin işlem tutarı (varsayılan `$500`) için AMM havuz likiditesine göre fiyat etkisini (slipaj), DEX swap ücretini (`%0.25`), borsa taker komisyonunu (`%0.10–%0.20`, BtcTurk TRY dönüşümlü `%0.30`), ağ gas ücretini ve bilinen çekim ücretlerini düşerek **gerçek net kârı (`%` ve `$`)** hesaplar.
+- **9 Canlı Borsa:** Binance, Bybit, OKX, Gate.io, KuCoin, Bitget, MEXC + **BtcTurk (`USDT` + `TRY`)** + **Paribu (`USDT` + `TL`)**
+- **7 Blokzincir Ağı:** BSC, Solana, Base, Arbitrum, Polygon, Avalanche, Ethereum (DexScreener canlı havuzları)
+- **3 Kaynaklı Doğrulanmış Kontrat & Transfer Kontrolü:** KuCoin + Gate.io + Bitget ağ kayıtlarından çoğunluk konsensüsüyle doğrulanmış kontrat adresleri ve canlı yatırma/çekme (`deposit/withdraw`) durumu
+- **Gerçek Level-2 Emir Defteri VWAP Doğrulaması (`src/orderbook_verifier.py`):** Sadece vitrin fiyatına bakmaz; en iyi adaylarda BtcTurk, Binance, Bybit, OKX, Gate, KuCoin, Bitget ve MEXC'in gerçek 20 kademeli emir defterini çekip işlem tutarın (`$500`) için gerçek dolum fiyatını (VWAP) hesaplar ve **sığ defter (`SIG DEFTER`)** tuzaklarını eler
+- **Kalite Skoru & Notlandırma (`A+`, `A`, `B`, `C`, `TUZAK`):** Net kâr, açık ağ doğrulaması, L2 defter derinliği, havuz likiditesi ve ağ hızına göre otomatik puanlar
+- **5 Sekmeli Pro Web Terminali (`hud.py`):**
+  1. `DEX Havuzu ↔ 9 Borsa` (satıra tıkla → adım adım USD/TL kâr & kontrat kopyalama penceresi)
+  2. `9 Borsa Arası Spot Matris`
+  3. `🇹🇷 BtcTurk & Paribu Özel` (DEX ↔ TR + TR ↔ Global + canlı `USDT/TRY` kuru ve TL kâr hesabı)
+  4. `Fırsat Geçmişi & CSV İndirme` (bir fırsatın kaç saniye açık kaldığını ve tepe makasını kaydeder)
+  5. `Polymarket Canlı CLOB Emir Defteri & Mantık Çelişkisi`
 
 ---
 
-## Çalıştırma (Kurulum Gerektirmez — Python 3.10+)
+## Kurulum & Çalıştırma (Ek Paket Yok — Python 3.10+)
 
-### 1) Canlı Web HUD Paneli (Önerilen — Sesli Alarmlı & BtcTurk Filtreli)
-```bash
-python3 hud.py
+```powershell
+cd C:\Users\gamer
+git clone https://github.com/memikk/crypto-arb-scanner.git
+cd crypto-arb-scanner
 ```
-Ardından kendi bilgisayarının tarayıcısında terminalin gösterdiği yerel adresi (`http://127.0.0.1:8765`) aç. Panelden **"Borsa Filtresi → Sadece BtcTurk (USDT/TRY)"** seçebilirsin.
+*(Zaten indirdiysen sadece `git pull` yapman yeterli.)*
+
+### 1) Pro Web Terminali (Önerilen)
+```powershell
+python hud.py
+```
+Ardından tarayıcında `http://127.0.0.1:8765` adresini aç.
 
 ### 2) Terminal (CLI) Tarayıcısı
-```bash
-# Tüm 6 borsa + DEX havuzları:
-python3 cli.py --trade-size 500 --min-liq 100000 --chains bsc,solana,base,arbitrum --hide-suspended
+```powershell
+# Sadece BtcTurk (DEX <-> BtcTurk + BtcTurk <-> Global):
+python cli.py --only-btcturk --hide-suspended --watch 25
 
-# Sadece BtcTurk fırsatları (USDT + TRY):
-python3 cli.py --only-btcturk --hide-suspended --watch 25
+# Sadece Türkiye borsaları (BtcTurk + Paribu):
+python cli.py --only-tr --hide-suspended --watch 25
+
+# Tüm 9 borsa + 7 ağ:
+python cli.py --trade-size 500 --min-liq 100000 --hide-suspended --watch 25
 ```
 
-### 3) Polymarket Canlı Emir Defteri Tarayıcısı
-```bash
-python3 src/polymarket_scanner.py --events 120 --shares 50 --min-edge 0.20 --watch 20
-```
-
-### 4) İsteğe Bağlı Telegram Bildirimi
-Windows PowerShell'de ortam değişkenlerini ayarlayıp çalıştırabilirsin:
+### 3) İsteğe Bağlı Telegram Bildirimi
 ```powershell
 $env:TELEGRAM_BOT_TOKEN="BOT_TOKENINIZ"
 $env:TELEGRAM_CHAT_ID="CHAT_IDNIZ"

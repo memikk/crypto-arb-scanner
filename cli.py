@@ -1,8 +1,9 @@
-"""CLI runner for Multi-Chain DEX Pool <-> 5-CEX & Cross-CEX Arbitrage Scanner.
+"""CLI runner for Pro Multi-Chain DEX Pool <-> 9-CEX & Cross-CEX Arbitrage Scanner (v2.0).
 
 Usage:
-  python3 cli.py --trade-size 500 --min-liq 100000 --chains bsc,solana,base,arbitrum
-  python3 cli.py --watch 25 --alert-pct 0.50
+  python cli.py --trade-size 500 --min-liq 100000 --hide-suspended
+  python cli.py --only-btcturk --min-net -0.50
+  python cli.py --only-tr --watch 25 --alert-pct 0.50
 """
 
 from __future__ import annotations
@@ -18,8 +19,27 @@ def status_badge(code: str) -> str:
     if code == "OPEN_VERIFIED":
         return "ACIK (OK)"
     if code == "SUSPENDED_TRAP":
-        return "KAPALI (TUZAK!)"
+        return "KAPALI (TUZAK)"
+    if code == "THIN_BOOK":
+        return "SIG DEFTER!"
     return "KONTROL ET"
+
+
+def short_ex(name: str) -> str:
+    mapping = {
+        "btcturk": "btctrk",
+        "btcturk_try": "btctrk(T)",
+        "paribu": "paribu",
+        "paribu_try": "paribu(T)",
+        "binance": "binance",
+        "bybit": "bybit",
+        "okx": "okx",
+        "gate": "gate",
+        "kucoin": "kucoin",
+        "bitget": "bitget",
+        "mexc": "mexc",
+    }
+    return mapping.get(name, name[:7])
 
 
 def run_once(args: argparse.Namespace, notifier: TelegramNotifier) -> None:
@@ -36,96 +56,93 @@ def run_once(args: argparse.Namespace, notifier: TelegramNotifier) -> None:
     if args.only_btcturk:
         dex_opps = [o for o in dex_opps if o.cex_exchange.startswith("btcturk")]
         cex_opps = [o for o in cex_opps if o.buy_exchange.startswith("btcturk") or o.sell_exchange.startswith("btcturk")]
+    elif args.only_tr:
+        dex_opps = [o for o in dex_opps if o.cex_exchange.startswith(("btcturk", "paribu"))]
+        cex_opps = [
+            o
+            for o in cex_opps
+            if o.buy_exchange.startswith(("btcturk", "paribu")) or o.sell_exchange.startswith(("btcturk", "paribu"))
+        ]
 
-    print("=================================================================================================")
-    print(f"  CRYPTO ARB SCANNER [{meta['timestamp']}] | Sure: {meta['elapsed_sec']:.1f}s | Islem: ${args.trade_size:.0f}")
+    rates = meta.get("usdt_try_rates", {})
+    rate_str = " | ".join(f"{k.upper()}: {v['bid']:.3f}/{v['ask']:.3f}" for k, v in rates.items())
+
+    print("==============================================================================================================")
+    print(f"  PRO CRYPTO ARB TERMINAL v2 [{meta['timestamp']}] | Sure: {meta['elapsed_sec']:.1f}s | Islem: ${args.trade_size:.0f}")
     print(
-        f"  6 Borsa (Binance/Bybit/OKX/Gate/KuCoin/BtcTurk): {meta['cex_symbols_loaded']} coin | "
-        f"Dogrulanmis Kontrat: {meta['verified_contracts_total']} (Taranan: {meta['contracts_scanned']} | Havuz: {meta['dex_pools_matched']})"
+        f"  9 Borsa (Binance/Bybit/OKX/Gate/KuCoin/Bitget/MEXC/BtcTurk/Paribu): {meta['cex_symbols_loaded']} coin | "
+        f"Kontrat: {meta['verified_contracts_total']} | Havuz: {meta['dex_pools_matched']} (TR: {meta['tr_dex_pools_matched']})"
     )
-    if meta["errors"]:
-        print(f"  API Uyarilari: {', '.join(meta['errors'])}")
-    print("=================================================================================================")
+    if rate_str:
+        print(f"  Canli USDT/TRY -> {rate_str}")
+    print("==============================================================================================================")
 
-    print("\n--- 1. COKLU AG DEX HAVUZU <-> CEX FIRSATLARI (Slipaj + Komisyon + Gas Dusulmus) ---")
+    print("\n--- 1. COKLU AG DEX HAVUZU <-> BORSA FIRSATLARI (Gerçek L2 Defter VWAP + AMM Slipaj + Komisyon) ---")
     h1 = (
-        f"  {'Token (Ag)':<16s} | {'Yon':<21s} | {'DEX ($)':>10s} | {'CEX ($)':>10s} | "
-        f"{'Brut':>7s} | {'Slip':>5s} | {'Net %':>7s} | {'Net $':>7s} | {'Likidite':>9s} | {'Transfer':<15s}"
+        f"  {'Not':<5s} | {'Token (Ag)':<15s} | {'Yon':<20s} | {'DEX ($)':>9s} | {'CEX ($)':>9s} | "
+        f"{'Brut':>7s} | {'Net %':>7s} | {'Net $':>7s} | {'L2 Defter':>10s} | {'Havuz':>8s} | {'Transfer':<14s}"
     )
     print(h1)
     print("  " + "-" * (len(h1) - 2))
     shown_dex = [o for o in dex_opps if o.net_spread_pct >= args.min_net][:15]
     if not shown_dex:
-        print(f"  Net >= {args.min_net:.2f}% ustunde DEX<->CEX firsati yok. En yuksek 5 makas:")
-        shown_dex = dex_opps[:5]
+        shown_dex = dex_opps[:8]
 
     for o in shown_dex:
-        pair_label = f"{o.symbol} ({o.chain[:3].upper()})"
-        ex_lbl = "btctrk(TRY)" if o.cex_exchange == "btcturk_try" else ("btctrk" if o.cex_exchange == "btcturk" else o.cex_exchange[:6])
-        dir_label = f"{o.dex_id[:6]}->{ex_lbl}" if o.direction == "DEX -> CEX" else f"{ex_lbl}->{o.dex_id[:6]}"
+        pair_lbl = f"{o.symbol} ({o.chain[:3].upper()})"
+        ex_lbl = short_ex(o.cex_exchange)
+        dir_lbl = f"{o.dex_id[:6]}->{ex_lbl}" if o.direction == "DEX -> CEX" else f"{ex_lbl}->{o.dex_id[:6]}"
+        depth_lbl = f"OK ${o.book_depth_usd/1000:.1f}k" if (o.book_verified and o.book_sufficient) else ("SIG!" if o.book_verified else "-")
         print(
-            f"  {pair_label:<16s} | {dir_label:<21s} | {o.dex_price:>10.5f} | {o.cex_price:>10.5f} | "
-            f"{o.gross_spread_pct:>+6.2f}% | {o.slippage_pct:>4.2f}% | {o.net_spread_pct:>+6.2f}% | "
-            f"{o.net_profit_usd:>+6.2f}$ | ${o.pool_liquidity_usd/1000:>7.0f}k | {status_badge(o.transfer_status):<15s}"
+            f"  {o.grade:<5s} | {pair_lbl:<15s} | {dir_lbl:<20s} | {o.dex_price:>9.5f} | {o.cex_price:>9.5f} | "
+            f"{o.gross_spread_pct:>+6.2f}% | {o.net_spread_pct:>+6.2f}% | {o.net_profit_usd:>+6.2f}$ | "
+            f"{depth_lbl:>10s} | ${o.pool_liquidity_usd/1000:>6.0f}k | {status_badge(o.transfer_status):<14s}"
         )
-        if o.net_spread_pct >= args.alert_pct and o.transfer_status != "SUSPENDED_TRAP":
-            print(f"     DEX: {o.dex_url} | CEX: {o.cex_url}")
+        if o.net_spread_pct >= args.alert_pct and o.grade != "TUZAK":
             notifier.send_once(
                 f"dex:{o.symbol}:{o.chain}:{o.cex_exchange}",
-                f"[DEX<->CEX ARB] {o.symbol} ({o.chain.upper()}) {o.direction} {o.cex_exchange.upper()}\n"
-                f"DEX: ${o.dex_price:.5f} | CEX: ${o.cex_price:.5f}\n"
-                f"Net: +{o.net_spread_pct:.2f}% (+${o.net_profit_usd:.2f} / ${o.trade_size_usd:.0f})\n"
-                f"Likidite: ${o.pool_liquidity_usd:,.0f} | Transfer: {status_badge(o.transfer_status)}\n"
-                f"{o.dex_url}",
+                f"[{o.grade}] DEX<->CEX {o.symbol} ({o.chain.upper()}) {dir_lbl}\n"
+                f"Net: +{o.net_spread_pct:.2f}% (+${o.net_profit_usd:.2f}) | Havuz: ${o.pool_liquidity_usd:,.0f}\n"
+                f"Transfer: {status_badge(o.transfer_status)}\n{o.dex_url}",
             )
 
-    print("\n--- 2. BORSALAR ARASI (BINANCE / BYBIT / OKX / GATE / KUCOIN / BTCTURK) FIRSATLARI ---")
+    print("\n--- 2. BORSALAR ARASI (9 BORSA) FIRSATLARI (Gerçek L2 Defter VWAP) ---")
     h2 = (
-        f"  {'Token':<10s} | {'Al -> Sat':<22s} | {'Alis ($)':>10s} | {'Satis ($)':>10s} | "
-        f"{'Brut':>7s} | {'Net %':>7s} | {'Net $':>7s} | {'Min 24s Vol':>11s} | {'Transfer':<15s}"
+        f"  {'Not':<5s} | {'Token':<10s} | {'Al -> Sat':<22s} | {'Alis ($)':>9s} | {'Satis ($)':>9s} | "
+        f"{'Brut':>7s} | {'Net %':>7s} | {'Net $':>7s} | {'L2 Defter':>10s} | {'Transfer':<14s}"
     )
     print(h2)
     print("  " + "-" * (len(h2) - 2))
     shown_cex = [o for o in cex_opps if o.net_spread_pct >= args.min_net][:12]
     if not shown_cex:
-        shown_cex = cex_opps[:5]
+        shown_cex = cex_opps[:8]
     for o in shown_cex:
-        b_lbl = "btctrk(T)" if o.buy_exchange == "btcturk_try" else ("btctrk" if o.buy_exchange == "btcturk" else o.buy_exchange[:5])
-        s_lbl = "btctrk(T)" if o.sell_exchange == "btcturk_try" else ("btctrk" if o.sell_exchange == "btcturk" else o.sell_exchange[:5])
-        route = f"{b_lbl} -> {s_lbl}"
+        route = f"{short_ex(o.buy_exchange)} -> {short_ex(o.sell_exchange)}"
+        depth_lbl = f"OK ${o.min_book_depth_usd/1000:.1f}k" if (o.book_verified and o.book_sufficient) else ("SIG!" if o.book_verified else "-")
         print(
-            f"  {o.symbol:<10s} | {route:<22s} | {o.buy_ask:>10.5f} | {o.sell_bid:>10.5f} | "
+            f"  {o.grade:<5s} | {o.symbol:<10s} | {route:<22s} | {o.buy_ask:>9.5f} | {o.sell_bid:>9.5f} | "
             f"{o.gross_spread_pct:>+6.2f}% | {o.net_spread_pct:>+6.2f}% | {o.net_profit_usd:>+6.2f}$ | "
-            f"${o.min_vol24h_usd/1e6:>9.2f}M | {status_badge(o.transfer_status):<15s}"
+            f"{depth_lbl:>10s} | {status_badge(o.transfer_status):<14s}"
         )
-        if o.net_spread_pct >= args.alert_pct and o.transfer_status != "SUSPENDED_TRAP":
-            notifier.send_once(
-                f"cex:{o.symbol}:{o.buy_exchange}:{o.sell_exchange}",
-                f"[CEX<->CEX ARB] {o.symbol}: {o.buy_exchange.upper()} (${o.buy_ask:.5f}) -> {o.sell_exchange.upper()} (${o.sell_bid:.5f})\n"
-                f"Net: +{o.net_spread_pct:.2f}% (+${o.net_profit_usd:.2f} / ${o.trade_size_usd:.0f})\n"
-                f"Transfer: {status_badge(o.transfer_status)} | Ag: {', '.join(o.common_chains) or '?'}",
-            )
     print()
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Multi-Chain DEX Pool <-> 6-CEX Arbitrage Scanner")
-    parser.add_argument("--chains", default="bsc,solana,base,arbitrum", help="Comma-separated chains (default: bsc,solana,base,arbitrum)")
-    parser.add_argument("--contracts", type=int, default=90, help="Max verified contracts to scan per cycle (default: 90)")
-    parser.add_argument("--trade-size", type=float, default=500.0, help="Trade size in USD for slippage & fee math (default: 500)")
-    parser.add_argument("--min-liq", type=float, default=100000.0, help="Min DEX pool liquidity in USD (default: 100000)")
-    parser.add_argument("--min-vol", type=float, default=500000.0, help="Min 24h CEX volume in USD (default: 500000)")
-    parser.add_argument("--min-net", type=float, default=0.10, help="Min net %% to highlight (default: 0.10)")
-    parser.add_argument("--alert-pct", type=float, default=0.60, help="Min net %% to send Telegram alert / print URLs (default: 0.60)")
-    parser.add_argument("--hide-suspended", action="store_true", help="Hide pairs where deposit/withdraw is known suspended")
-    parser.add_argument("--only-btcturk", action="store_true", help="Show only opportunities involving BtcTurk (USDT or TRY)")
-    parser.add_argument("--watch", type=int, default=0, help="Repeat scan every N seconds (0 = run once)")
+    parser = argparse.ArgumentParser(description="Pro Multi-Chain DEX Pool <-> 9-CEX Arbitrage Scanner v2")
+    parser.add_argument("--chains", default="bsc,solana,base,arbitrum,polygon,avalanche,ethereum")
+    parser.add_argument("--contracts", type=int, default=150)
+    parser.add_argument("--trade-size", type=float, default=500.0)
+    parser.add_argument("--min-liq", type=float, default=100000.0)
+    parser.add_argument("--min-vol", type=float, default=300000.0)
+    parser.add_argument("--min-net", type=float, default=0.10)
+    parser.add_argument("--alert-pct", type=float, default=0.60)
+    parser.add_argument("--hide-suspended", action="store_true")
+    parser.add_argument("--only-btcturk", action="store_true")
+    parser.add_argument("--only-tr", action="store_true", help="Only BtcTurk and Paribu opportunities")
+    parser.add_argument("--watch", type=int, default=0)
     args = parser.parse_args()
 
     notifier = TelegramNotifier()
-    if notifier.enabled:
-        print("[Telegram] Canli bildirimler AKTIF.")
-
     while True:
         run_once(args, notifier)
         if args.watch <= 0:
