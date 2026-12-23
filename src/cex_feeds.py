@@ -61,6 +61,8 @@ CEX_TAKER_FEE_PCT: Dict[str, float] = {
     "okx": 0.10,
     "gate": 0.15,
     "kucoin": 0.10,
+    "btcturk": 0.20,
+    "btcturk_try": 0.30,  # includes TRY <-> USDT conversion hop
 }
 
 
@@ -348,15 +350,69 @@ def _fetch_gate_chains() -> Tuple[Dict[str, Dict[str, ChainStatus]], Dict[str, D
         return contracts, status_map, f"gate_chains: {e}"
 
 
+def _fetch_btcturk() -> Tuple[Dict[str, CexQuote], Dict[str, CexQuote], Optional[str]]:
+    """Fetch BtcTurk direct *_USDT quotes and *_TRY quotes converted via live USDT/TRY."""
+    out_usdt: Dict[str, CexQuote] = {}
+    out_try: Dict[str, CexQuote] = {}
+    try:
+        resp = http_json("https://api.btcturk.com/api/v2/ticker", timeout=12)
+        items = (resp or {}).get("data") or []
+        usdt_try = next((d for d in items if d.get("pair") == "USDTTRY"), None)
+        u_bid = float(usdt_try.get("bid") or 0) if usdt_try else 0.0
+        u_ask = float(usdt_try.get("ask") or 0) if usdt_try else 0.0
+
+        for it in items:
+            denom = it.get("denominatorSymbol", "")
+            base = (it.get("numeratorSymbol") or "").upper()
+            bid = float(it.get("bid") or 0)
+            ask = float(it.get("ask") or 0)
+            vol_base = float(it.get("volume") or 0)
+            if not base or bid <= 0 or ask <= 0:
+                continue
+
+            if denom == "USDT":
+                mid = 0.5 * (bid + ask)
+                out_usdt[base] = CexQuote(
+                    exchange="btcturk",
+                    symbol=base,
+                    bid=bid,
+                    ask=ask,
+                    bid_usd=0.0,
+                    ask_usd=0.0,
+                    vol24h_usd=vol_base * mid,
+                    url=f"https://kripto.btcturk.com/pro/al-sat/{base}_USDT",
+                )
+            elif denom == "TRY" and base != "USDT" and u_bid > 0 and u_ask > 0:
+                # Selling coin for TRY -> buying USDT at u_ask gives effective USD bid
+                # Buying coin with TRY (after selling USDT at u_bid) gives effective USD ask
+                bid_usd = bid / u_ask
+                ask_usd = ask / u_bid
+                mid_usd = 0.5 * (bid_usd + ask_usd)
+                out_try[base] = CexQuote(
+                    exchange="btcturk_try",
+                    symbol=base,
+                    bid=bid_usd,
+                    ask=ask_usd,
+                    bid_usd=0.0,
+                    ask_usd=0.0,
+                    vol24h_usd=vol_base * mid_usd,
+                    url=f"https://kripto.btcturk.com/pro/al-sat/{base}_TRY",
+                )
+        return out_usdt, out_try, None
+    except Exception as e:
+        return out_usdt, out_try, f"btcturk: {e}"
+
+
 def fetch_market_snapshot(include_chain_registry: bool = True) -> MarketSnapshot:
-    """Fetch all 5 CEX orderbooks and verified chain contracts in parallel."""
+    """Fetch all 6 CEX orderbooks (Binance/Bybit/OKX/Gate/KuCoin/BtcTurk) and verified chain contracts."""
     snap = MarketSnapshot()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=7) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
         f_bn = ex.submit(_fetch_binance)
         f_bb = ex.submit(_fetch_bybit)
         f_ok = ex.submit(_fetch_okx)
         f_gt = ex.submit(_fetch_gate)
         f_kc = ex.submit(_fetch_kucoin)
+        f_bt = ex.submit(_fetch_btcturk)
         f_kc_ch = ex.submit(_fetch_kucoin_chains) if include_chain_registry else None
         f_gt_ch = ex.submit(_fetch_gate_chains) if include_chain_registry else None
 
@@ -364,6 +420,13 @@ def fetch_market_snapshot(include_chain_registry: bool = True) -> MarketSnapshot
             qmap, err = fut.result()
             if err:
                 snap.errors.append(err)
+            for sym, q in qmap.items():
+                snap.quotes.setdefault(sym, {})[q.exchange] = q
+
+        bt_usdt, bt_try, bt_err = f_bt.result()
+        if bt_err:
+            snap.errors.append(bt_err)
+        for qmap in (bt_usdt, bt_try):
             for sym, q in qmap.items():
                 snap.quotes.setdefault(sym, {})[q.exchange] = q
 

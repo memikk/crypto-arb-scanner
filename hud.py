@@ -144,8 +144,8 @@ HTML_PAGE = """<!doctype html>
 <div class="wrap">
   <div class="top">
     <div>
-      <div class="title">Coklu Ag DEX Havuzu &lt;-&gt; 5 Borsa Canli Arbitraj Tarayici</div>
-      <div id="metaLine" class="sub">Ilk tarama yapiliyor (Binance, Bybit, OKX, Gate, KuCoin + BSC/Solana/Base/Arbitrum)...</div>
+      <div class="title">Coklu Ag DEX Havuzu &lt;-&gt; 6 Borsa Canli Arbitraj Tarayici</div>
+      <div id="metaLine" class="sub">Ilk tarama yapiliyor (Binance, Bybit, OKX, Gate, KuCoin, BtcTurk + BSC/Solana/Base/Arbitrum)...</div>
     </div>
     <div style="display:flex;gap:8px;align-items:center">
       <button id="soundBtn" onclick="toggleSound()">🔊 Sesli Alarm: ACIK</button>
@@ -171,6 +171,13 @@ HTML_PAGE = """<!doctype html>
           <option value="solana">Sadece Solana</option>
           <option value="base">Sadece Base</option>
           <option value="arbitrum">Sadece Arbitrum</option>
+        </select>
+      </label>
+      <label>Borsa Filtresi
+        <select id="selEx">
+          <option value="all">Tum Borsalar (6)</option>
+          <option value="btcturk">Sadece BtcTurk (USDT/TRY)</option>
+          <option value="binance">Sadece Binance</option>
         </select>
       </label>
       <label style="flex-direction:row;align-items:center;gap:6px;padding-bottom:8px">
@@ -260,6 +267,12 @@ function fmtPrice(p) {
   return p.toFixed(7);
 }
 
+function exLabel(name) {
+  if (name === 'btcturk_try') return 'BTCTURK(TRY)';
+  if (name === 'btcturk') return 'BTCTURK(USDT)';
+  return name.toUpperCase();
+}
+
 async function saveConfig() {
   await fetch('/api/config', {
     method: 'POST',
@@ -289,21 +302,26 @@ async function refresh() {
 
     if (s.meta && s.meta.cex_symbols_loaded) {
       document.getElementById('metaLine').textContent =
-        '5 Borsa: ' + s.meta.cex_symbols_loaded + ' coin | Dogrulanmis kontrat: ' + s.meta.verified_contracts_total +
+        '6 Borsa: ' + s.meta.cex_symbols_loaded + ' coin | Dogrulanmis kontrat: ' + s.meta.verified_contracts_total +
         ' (Taranan: ' + s.meta.contracts_scanned + ' | Havuz: ' + s.meta.dex_pools_matched + ') | Sure: ' +
         Number(s.meta.elapsed_sec || 0).toFixed(1) + 's';
     }
 
     const chainFilter = document.getElementById('selChain').value;
-    const dexRows = (s.dex_opps || []).filter(o => chainFilter === 'all' || o.chain === chainFilter);
+    const exFilter = document.getElementById('selEx').value;
+    const matchEx = (ex) => exFilter === 'all' || (exFilter === 'btcturk' ? ex.startsWith('btcturk') : ex === exFilter);
+
+    const dexRows = (s.dex_opps || []).filter(o => (chainFilter === 'all' || o.chain === chainFilter) && matchEx(o.cex_exchange));
+    const cexRows = (s.cex_opps || []).filter(o => matchEx(o.buy_exchange) || matchEx(o.sell_exchange));
+
     document.getElementById('cntDex').textContent = dexRows.length;
-    document.getElementById('cntCex').textContent = (s.cex_opps || []).length;
+    document.getElementById('cntCex').textContent = cexRows.length;
 
     document.getElementById('bodyDex').innerHTML = dexRows.map(o => {
       const cls = o.net_spread_pct > 0 ? 'pos' : 'neg';
       const dirText = o.direction === 'DEX -> CEX'
-        ? 'DEX -> ' + o.cex_exchange.toUpperCase()
-        : o.cex_exchange.toUpperCase() + ' -> DEX';
+        ? 'DEX -> ' + exLabel(o.cex_exchange)
+        : exLabel(o.cex_exchange) + ' -> DEX';
       return '<tr>' +
         '<td><strong>' + o.symbol + '</strong></td>' +
         '<td><span class="chain">' + o.chain + '</span> ' + o.dex_id + '</td>' +
@@ -318,13 +336,13 @@ async function refresh() {
         '<td>' + badgeHtml(o.transfer_status) + '</td>' +
         '<td><a href="' + o.dex_url + '" target="_blank">DEX</a> · <a href="' + o.cex_url + '" target="_blank">CEX</a></td>' +
       '</tr>';
-    }).join('') || '<tr><td colspan="12" style="color:var(--muted)">Tarama sonucu bekleniyor...</td></tr>';
+    }).join('') || '<tr><td colspan="12" style="color:var(--muted)">Secili filtrede sonuc yok...</td></tr>';
 
-    document.getElementById('bodyCex').innerHTML = (s.cex_opps || []).map(o => {
+    document.getElementById('bodyCex').innerHTML = cexRows.map(o => {
       const cls = o.net_spread_pct > 0 ? 'pos' : 'neg';
       return '<tr>' +
         '<td><strong>' + o.symbol + '</strong></td>' +
-        '<td>' + o.buy_exchange.toUpperCase() + ' -> ' + o.sell_exchange.toUpperCase() + '</td>' +
+        '<td>' + exLabel(o.buy_exchange) + ' -> ' + exLabel(o.sell_exchange) + '</td>' +
         '<td>$' + fmtPrice(o.buy_ask) + '</td>' +
         '<td>$' + fmtPrice(o.sell_bid) + '</td>' +
         '<td>+' + o.gross_spread_pct.toFixed(2) + '%</td>' +
@@ -335,7 +353,7 @@ async function refresh() {
         '<td>' + badgeHtml(o.transfer_status) + '</td>' +
         '<td><a href="' + o.buy_url + '" target="_blank">Al</a> · <a href="' + o.sell_url + '" target="_blank">Sat</a></td>' +
       '</tr>';
-    }).join('') || '<tr><td colspan="11" style="color:var(--muted)">Borsalar arasi firsat bekleniyor...</td></tr>';
+    }).join('') || '<tr><td colspan="11" style="color:var(--muted)">Secili filtrede sonuc yok...</td></tr>';
   } catch {}
 }
 

@@ -236,7 +236,8 @@ def scan_all_arbitrage(
 
         ex_quotes = snap.quotes.get(sym, {})
         for ex_name, q in ex_quotes.items():
-            if q.vol24h_usd < min_cex_vol_usd * 0.4:
+            ex_min_vol = max(50_000.0, min_cex_vol_usd * 0.15) if ex_name.startswith("btcturk") else min_cex_vol_usd * 0.4
+            if q.vol24h_usd < ex_min_vol:
                 continue
             # Filter obvious ticker/contract mismatches (>25% price gap is almost always wrong token or frozen bridge)
             ratio = dex_p / q.bid if q.bid > 0 else 0
@@ -315,26 +316,36 @@ def scan_all_arbitrage(
         reverse=True,
     )
 
-    # 2. Cross-CEX Arbitrage Scan across all 5 exchanges (Binance, Bybit, OKX, Gate, KuCoin)
+    # 2. Cross-CEX Arbitrage Scan across all 6 exchanges (Binance, Bybit, OKX, Gate, KuCoin, BtcTurk)
     cex_opps: List[CexCexOpportunity] = []
     for sym, ex_map in snap.quotes.items():
         if sym in SKIP_SYMBOLS or len(ex_map) < 2:
             continue
-        valid_ex = [q for q in ex_map.values() if q.vol24h_usd >= min_cex_vol_usd]
+        valid_ex = [
+            q
+            for q in ex_map.values()
+            if q.vol24h_usd >= (max(50_000.0, min_cex_vol_usd * 0.15) if q.exchange.startswith("btcturk") else min_cex_vol_usd)
+        ]
         if len(valid_ex) < 2:
             continue
 
-        # Find lowest ask (buy) and highest bid (sell)
-        best_buy = min(valid_ex, key=lambda q: q.ask)
-        best_sell = max(valid_ex, key=lambda q: q.bid)
-        if best_buy.exchange == best_sell.exchange:
-            continue
+        # Find lowest ask (buy) and highest bid (sell) across DIFFERENT exchanges
+        best_pair: Optional[Tuple[CexQuote, CexQuote, float]] = None
+        for q_buy in valid_ex:
+            for q_sell in valid_ex:
+                if q_buy.exchange == q_sell.exchange:
+                    continue
+                if q_buy.exchange.startswith("btcturk") and q_sell.exchange.startswith("btcturk"):
+                    continue
+                if q_sell.bid / q_buy.ask > 1.35:
+                    continue
+                gross_val = (q_sell.bid - q_buy.ask) / q_buy.ask * 100.0
+                if best_pair is None or gross_val > best_pair[2]:
+                    best_pair = (q_buy, q_sell, gross_val)
 
-        # Filter obvious ticker collisions across exchanges (>35% mismatch)
-        if best_sell.bid / best_buy.ask > 1.35:
+        if best_pair is None:
             continue
-
-        gross = (best_sell.bid - best_buy.ask) / best_buy.ask * 100.0
+        best_buy, best_sell, gross = best_pair
         if gross < 0.25:
             continue
 
