@@ -150,6 +150,7 @@ class ArbEngineTests(unittest.TestCase):
         dex_opps, cex_opps, meta = scan_all_arbitrage(
             trade_size_usd=500.0,
             only_profitable=True,
+            min_net_pct=0.0,
             hide_suspended=True,
             cached_snapshot=snap,
         )
@@ -176,6 +177,66 @@ class ArbEngineTests(unittest.TestCase):
             self.assertGreater(o.net_profit_usd, 0.0)
             self.assertNotEqual(o.grade, "TUZAK")
             self.assertNotEqual(o.symbol, "THIN")
+
+    @patch("src.dex_cex_engine.verify_orderbooks_batch")
+    @patch("src.dex_cex_engine._fetch_dex_chunk")
+    def test_high_spread_anomaly_capture_and_10pct_filter(self, mock_dex, mock_ob) -> None:
+        snap = MarketSnapshot()
+        # BUGTOK: +85% dislocation between Raydium ($1.00) and Gate ($1.85) with OPEN deposit!
+        # SMALLTOK: +2% spread (should be filtered out under default min_net_pct=10.0)
+        snap.quotes["BUGTOK"] = {
+            "gate": CexQuote("gate", "BUGTOK", 1.85, 1.86, 0, 0, 200_000.0, "https://g", "BUGTOK_USDT"),
+            "kucoin": CexQuote("kucoin", "BUGTOK", 1.00, 1.01, 0, 0, 200_000.0, "https://k", "BUGTOK-USDT"),
+        }
+        snap.quotes["SMALLTOK"] = {
+            "gate": CexQuote("gate", "SMALLTOK", 1.02, 1.03, 0, 0, 200_000.0, "https://g", "SMALLTOK_USDT"),
+        }
+        snap.contracts = {
+            "BUGTOK": {"solana": ChainStatus("solana", "Bug1111111111111111111111111111111111111111")},
+            "SMALLTOK": {"solana": ChainStatus("solana", "Sml1111111111111111111111111111111111111111")},
+        }
+        snap.exchange_chain_status = {
+            "gate": {
+                "BUGTOK": {"solana": (True, True, 0.01)},
+                "SMALLTOK": {"solana": (True, True, 0.01)},
+            },
+            "kucoin": {
+                "BUGTOK": {"solana": (True, True, 0.01)},
+            },
+        }
+
+        def fake_dex(chunk, min_liq):
+            out = {}
+            for sym, chain, addr in chunk:
+                out[(chain.lower(), addr.lower())] = {
+                    "dex_id": "raydium",
+                    "price_usd": 1.00,
+                    "liquidity_usd": 150_000.0,
+                    "vol24h_usd": 300_000.0,
+                    "url": f"https://dexscreener.com/{sym}",
+                }
+            return out
+
+        def fake_ob(reqs, trade_size, _snap):
+            return {
+                key: DepthCheck(True, q.bid if key.endswith(":bid") else q.ask, q.bid if key.endswith(":bid") else q.ask, 0.05, 5000.0, True)
+                for key, q, _side in reqs
+            }
+
+        mock_dex.side_effect = fake_dex
+        mock_ob.side_effect = fake_ob
+
+        dex_opps, cex_opps, _meta = scan_all_arbitrage(
+            trade_size_usd=500.0,
+            min_net_pct=10.0,
+            cached_snapshot=snap,
+        )
+        # +85% BUGTOK MUST be captured (not dropped by old 25%/30% cap!), +2% SMALLTOK MUST be filtered out
+        self.assertEqual([o.symbol for o in dex_opps], ["BUGTOK"])
+        self.assertGreater(dex_opps[0].net_spread_pct, 80.0)
+        self.assertEqual(dex_opps[0].transfer_status, "OPEN_VERIFIED")
+        self.assertEqual([o.symbol for o in cex_opps], ["BUGTOK"])
+        self.assertGreater(cex_opps[0].net_spread_pct, 80.0)
 
     def test_balanced_multichain_selection_prevents_starvation(self) -> None:
         from src.cex_feeds import CHAIN_NORMALIZE, NATIVE_WRAPPED_CONTRACTS

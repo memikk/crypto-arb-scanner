@@ -32,6 +32,12 @@
       </div>
 
       <div class="topbar-actions">
+        <label class="inline-size" for="quickMinNet" title="Minimum Net Kâr (%)">
+          <span>Min</span>
+          <span class="currency-prefix">%</span>
+          <input id="quickMinNet" type="number" value="10" min="0" step="1" style="width:46px" aria-label="Minimum Net Kâr Yüzdesi" />
+        </label>
+
         <label class="inline-size" for="quickSize" title="İşlem Tutarı (USD)">
           <span>İşlem</span>
           <span class="currency-prefix">$</span>
@@ -249,19 +255,19 @@
           </label>
           <label class="field">
             <span>Min Net Kâr (%)</span>
-            <input id="cfgMinNet" type="number" min="0" step="0.05" value="0.05" required />
+            <input id="cfgMinNet" type="number" min="0" step="1" value="10" required />
           </label>
           <label class="field">
             <span>Min Havuz Likiditesi ($)</span>
-            <input id="cfgMinLiq" type="number" min="10000" step="10000" value="50000" required />
+            <input id="cfgMinLiq" type="number" min="5000" step="5000" value="15000" required />
           </label>
           <label class="field">
             <span>Taranacak Token (Kontrat)</span>
-            <input id="cfgContracts" type="number" min="100" max="1500" step="50" value="750" required />
+            <input id="cfgContracts" type="number" min="100" max="1500" step="50" value="900" required />
           </label>
           <label class="field">
             <span>Alarm Eşiği (Net %)</span>
-            <input id="cfgAlert" type="number" min="0.05" step="0.05" value="0.50" required />
+            <input id="cfgAlert" type="number" min="0.5" step="1" value="10" required />
           </label>
           <label class="field">
             <span>Tarama Aralığı (sn)</span>

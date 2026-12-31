@@ -39,11 +39,12 @@ TRIGGER_EVENT = threading.Event()
 CONFIG: Dict[str, object] = {
     "chains": ["solana", "bsc", "base", "arbitrum", "polygon", "avalanche", "ethereum"],
     "trade_size_usd": 500.0,
-    "min_liquidity_usd": 50000.0,
-    "min_cex_vol_usd": 50000.0,
-    "max_contracts": 750,
-    "min_net_pct": 0.05,
-    "alert_pct": 0.50,
+    "min_liquidity_usd": 15000.0,
+    "min_cex_vol_usd": 10000.0,
+    "max_contracts": 900,
+    "min_net_pct": 10.0,
+    "max_spread_pct": 500.0,
+    "alert_pct": 10.0,
     "interval_sec": 25,
 }
 
@@ -170,6 +171,7 @@ def scanner_loop(stop_event: threading.Event, trigger_event: threading.Event) ->
                 hide_suspended=True,
                 only_profitable=True,
                 min_net_pct=max(0.0, float(cfg["min_net_pct"])),  # type: ignore[arg-type]
+                max_spread_pct=float(cfg.get("max_spread_pct", 500.0)),  # type: ignore[arg-type]
             )
             alert_pct = float(cfg["alert_pct"])  # type: ignore[arg-type]
             alert_hit = False
@@ -280,7 +282,7 @@ class Handler(BaseHTTPRequestHandler):
                     if "trade_size_usd" in data:
                         CONFIG["trade_size_usd"] = max(50.0, float(data["trade_size_usd"]))
                     if "min_liquidity_usd" in data:
-                        CONFIG["min_liquidity_usd"] = max(10000.0, float(data["min_liquidity_usd"]))
+                        CONFIG["min_liquidity_usd"] = max(5000.0, float(data["min_liquidity_usd"]))
                     if "max_contracts" in data:
                         CONFIG["max_contracts"] = max(100, min(1500, int(data["max_contracts"])))
                     if "min_net_pct" in data:
@@ -306,13 +308,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="ARB TERMINAL v3.0 — Profitable-Only Arbitrage Scanner")
+    parser = argparse.ArgumentParser(description="ARB TERMINAL v3.1 — >=10% Anomaly & Arbitrage Scanner")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--interval", type=int, default=25)
     parser.add_argument("--trade-size", type=float, default=500.0)
-    parser.add_argument("--contracts", type=int, default=750)
-    parser.add_argument("--min-net", type=float, default=0.05)
+    parser.add_argument("--contracts", type=int, default=900)
+    parser.add_argument("--min-net", type=float, default=10.0)
     args = parser.parse_args()
 
     CONFIG["interval_sec"] = max(10, args.interval)

@@ -164,7 +164,12 @@ function normalizeRows(state) {
     });
   }
 
-  rows.sort((a, b) => (b.score - a.score) || (b.netPct - a.netPct));
+  rows.sort(
+    (a, b) =>
+      Number(b.transferStatus === 'OPEN_VERIFIED') - Number(a.transferStatus === 'OPEN_VERIFIED') ||
+      (b.netPct - a.netPct) ||
+      (b.score - a.score)
+  );
   return rows;
 }
 
@@ -495,10 +500,10 @@ function openSettings() {
   if (lastState && lastState.config) {
     const c = lastState.config;
     document.getElementById('cfgSize').value = c.trade_size_usd ?? 500;
-    document.getElementById('cfgMinNet').value = c.min_net_pct ?? 0.05;
-    document.getElementById('cfgMinLiq').value = c.min_liquidity_usd ?? 50000;
-    document.getElementById('cfgContracts').value = c.max_contracts ?? 750;
-    document.getElementById('cfgAlert').value = c.alert_pct ?? 0.50;
+    document.getElementById('cfgMinNet').value = c.min_net_pct ?? 10;
+    document.getElementById('cfgMinLiq').value = c.min_liquidity_usd ?? 15000;
+    document.getElementById('cfgContracts').value = c.max_contracts ?? 900;
+    document.getElementById('cfgAlert').value = c.alert_pct ?? 10;
     document.getElementById('cfgInterval').value = c.interval_sec ?? 25;
   }
   document.getElementById('settingsModal').hidden = false;
@@ -521,12 +526,13 @@ async function saveSettings(e) {
   e.preventDefault();
   const size = Math.max(50, Number(document.getElementById('cfgSize').value) || 500);
   const minNet = Math.max(0, Number(document.getElementById('cfgMinNet').value) || 0);
-  const minLiq = Math.max(10000, Number(document.getElementById('cfgMinLiq').value) || 50000);
-  const maxContracts = Math.max(100, Math.min(1500, Number(document.getElementById('cfgContracts').value) || 750));
-  const alertPct = Math.max(0.05, Number(document.getElementById('cfgAlert').value) || 0.50);
+  const minLiq = Math.max(5000, Number(document.getElementById('cfgMinLiq').value) || 15000);
+  const maxContracts = Math.max(100, Math.min(1500, Number(document.getElementById('cfgContracts').value) || 900));
+  const alertPct = Math.max(0.5, Number(document.getElementById('cfgAlert').value) || 10);
   const interval = Math.max(10, Math.min(300, Number(document.getElementById('cfgInterval').value) || 25));
 
   document.getElementById('quickSize').value = size;
+  document.getElementById('quickMinNet').value = minNet;
   closeSettings();
   await postConfig({
     trade_size_usd: size,
@@ -543,12 +549,19 @@ async function scanNow() {
   poll();
 }
 
-// Inline quick trade-size update
+// Inline quick controls
 const quickSizeEl = document.getElementById('quickSize');
 quickSizeEl.addEventListener('change', () => {
   const val = Math.max(50, Number(quickSizeEl.value) || 500);
   quickSizeEl.value = val;
   postConfig({ trade_size_usd: val });
+});
+
+const quickMinNetEl = document.getElementById('quickMinNet');
+quickMinNetEl.addEventListener('change', () => {
+  const val = Math.max(0, Number(quickMinNetEl.value) || 0);
+  quickMinNetEl.value = val;
+  postConfig({ min_net_pct: val });
 });
 
 // Close modals on Escape
@@ -566,6 +579,7 @@ async function poll() {
     if (!configHydrated && state.config) {
       configHydrated = true;
       quickSizeEl.value = state.config.trade_size_usd ?? 500;
+      quickMinNetEl.value = state.config.min_net_pct ?? 10;
     }
     if (state.alert_counter > lastAlertCounter && lastAlertCounter > 0) {
       playChime();

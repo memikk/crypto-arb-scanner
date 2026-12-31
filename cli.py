@@ -54,6 +54,7 @@ def run_once(args: argparse.Namespace, notifier: TelegramNotifier) -> None:
         hide_suspended=True,
         only_profitable=True,
         min_net_pct=min_net,
+        max_spread_pct=args.max_spread,
     )
 
     if args.only_btcturk:
@@ -134,14 +135,15 @@ def run_once(args: argparse.Namespace, notifier: TelegramNotifier) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Pro Multi-Chain DEX Pool <-> 8-CEX Arbitrage Scanner v3.0")
+    parser = argparse.ArgumentParser(description="Pro Multi-Chain DEX Pool <-> 8-CEX >=10% Anomaly Arbitrage Scanner v3.1")
     parser.add_argument("--chains", default="solana,bsc,base,arbitrum,polygon,avalanche,ethereum")
-    parser.add_argument("--contracts", type=int, default=750)
+    parser.add_argument("--contracts", type=int, default=900)
     parser.add_argument("--trade-size", type=float, default=500.0)
-    parser.add_argument("--min-liq", type=float, default=50000.0)
-    parser.add_argument("--min-vol", type=float, default=50000.0)
-    parser.add_argument("--min-net", type=float, default=0.05, help="Minimum net profit %% (must be >= 0)")
-    parser.add_argument("--alert-pct", type=float, default=0.60)
+    parser.add_argument("--min-liq", type=float, default=15000.0)
+    parser.add_argument("--min-vol", type=float, default=10000.0)
+    parser.add_argument("--min-net", type=float, default=10.0, help="Minimum net profit %% (default: 10.0)")
+    parser.add_argument("--max-spread", type=float, default=500.0, help="Max gross spread %% cap (default: 500.0)")
+    parser.add_argument("--alert-pct", type=float, default=10.0)
     parser.add_argument("--only-btcturk", action="store_true", help="Only BtcTurk opportunities")
     parser.add_argument("--watch", type=int, default=0)
     args = parser.parse_args()
