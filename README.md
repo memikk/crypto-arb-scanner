@@ -50,13 +50,13 @@ Tarayıcında `http://127.0.0.1:8765` adresini aç.
 
 İsteğe bağlı parametreler:
 ```powershell
-python hud.py --port 8765 --interval 25 --trade-size 500 --min-net 0.05
+python hud.py --port 8765 --interval 25 --trade-size 500 --contracts 750 --min-net 0.05
 ```
 
 ### 2) Terminal (CLI) Tarayıcısı
 ```powershell
-# Tüm 8 borsa + 7 ağ (yalnızca net kârlı fırsatlar):
-python cli.py --trade-size 500 --min-liq 100000 --watch 25
+# Tüm 8 borsa + 7 ağ (750 kontrat, yalnızca net kârlı fırsatlar):
+python cli.py --trade-size 500 --contracts 750 --min-liq 50000 --watch 25
 
 # Sadece BtcTurk (DEX <-> BtcTurk + BtcTurk <-> Global):
 python cli.py --only-btcturk --watch 25

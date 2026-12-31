@@ -30,14 +30,15 @@ from src.cex_feeds import (
 from src.orderbook_verifier import DepthCheck, verify_orderbooks_batch
 
 
-DEXSCREENER_TOKENS_URL = "https://api.dexscreener.com/latest/dex/tokens/"
+DEXSCREENER_TOKENS_V1_URL = "https://api.dexscreener.com/tokens/v1/"
+DEXSCREENER_BATCH_SIZE = 30
 
 SKIP_SYMBOLS: Set[str] = {
     "USDT", "USDC", "FDUSD", "BUSD", "TUSD", "USDP", "DAI", "USDE", "USDD",
     "EUR", "EURI", "EURC", "AEUR", "TRY", "GBP", "WBTC", "WETH", "STETH",
 }
 
-DEFAULT_CHAINS: Tuple[str, ...] = ("bsc", "solana", "base", "arbitrum", "polygon", "avalanche", "ethereum")
+DEFAULT_CHAINS: Tuple[str, ...] = ("solana", "bsc", "base", "arbitrum", "polygon", "avalanche", "ethereum")
 
 
 @dataclass
@@ -167,15 +168,24 @@ def _fetch_dex_chunk(
     chunk: Sequence[Tuple[str, str, str]],
     min_liquidity_usd: float,
 ) -> Dict[Tuple[str, str], dict]:
+    """Fetch up to 30 token pools for a single chain via DexScreener v1 batch endpoint."""
     out: Dict[Tuple[str, str], dict] = {}
+    if not chunk:
+        return out
+    chain_id = chunk[0][1].lower()
     addrs = [c[2] for c in chunk]
     expected = {(c[1].lower(), c[2].lower()): c[0] for c in chunk}
-    url = DEXSCREENER_TOKENS_URL + ",".join(addrs)
+    url = f"{DEXSCREENER_TOKENS_V1_URL}{chain_id}/" + ",".join(addrs)
     try:
         resp = http_json(url, timeout=10)
     except Exception:
         return out
-    pairs = resp.get("pairs") if isinstance(resp, dict) else None
+    if isinstance(resp, list):
+        pairs = resp
+    elif isinstance(resp, dict):
+        pairs = resp.get("pairs")
+    else:
+        pairs = None
     if not pairs:
         return out
 
@@ -205,13 +215,14 @@ def _fetch_dex_chunk(
 def select_verified_contracts(
     snap: MarketSnapshot,
     chains: Sequence[str] = DEFAULT_CHAINS,
-    max_contracts: int = 150,
-    min_cex_vol_usd: float = 300_000.0,
+    max_contracts: int = 750,
+    min_cex_vol_usd: float = 50_000.0,
 ) -> List[Tuple[str, str, str, float]]:
-    """Select verified contracts, guaranteeing dedicated coverage for BtcTurk coins."""
-    chain_set = {c.lower() for c in chains}
+    """Select verified contracts with dedicated BtcTurk slots and balanced per-chain coverage."""
+    chain_order = [c.lower() for c in chains]
+    chain_set = set(chain_order)
     tr_candidates: List[Tuple[str, str, str, float]] = []
-    global_candidates: List[Tuple[str, str, str, float]] = []
+    by_chain: Dict[str, List[Tuple[str, str, str, float]]] = {ch: [] for ch in chain_order}
 
     for sym, ex_quotes in snap.quotes.items():
         if sym in SKIP_SYMBOLS:
@@ -229,25 +240,43 @@ def select_verified_contracts(
         for chain, cinfo in sym_contracts.items():
             if chain not in chain_set:
                 continue
-            # Prioritize BtcTurk-listed tokens that have real local volume (>= $35k)
-            if tr_vol >= 35_000.0:
+            if tr_vol >= 25_000.0:
                 tr_candidates.append((sym, chain, cinfo.contract, tr_vol))
             elif global_vol >= min_cex_vol_usd:
-                global_candidates.append((sym, chain, cinfo.contract, global_vol))
+                by_chain[chain].append((sym, chain, cinfo.contract, global_vol))
 
     tr_candidates.sort(key=lambda x: x[3], reverse=True)
-    global_candidates.sort(key=lambda x: x[3], reverse=True)
+    for ch in by_chain:
+        by_chain[ch].sort(key=lambda x: x[3], reverse=True)
 
-    # Reserve up to 45% of slots for BtcTurk tokens so DEX <-> BtcTurk coverage stays rich
-    tr_quota = min(len(tr_candidates), int(max_contracts * 0.45))
-    chosen = tr_candidates[:tr_quota]
-    seen = {(c[0], c[1]) for c in chosen}
-    for cand in global_candidates:
-        if len(chosen) >= max_contracts:
+    # Reserve up to 35% of slots for BtcTurk-listed tokens across all chains
+    tr_quota = min(len(tr_candidates), int(max_contracts * 0.35))
+    chosen: List[Tuple[str, str, str, float]] = tr_candidates[:tr_quota]
+    seen: Set[Tuple[str, str]] = {(c[0], c[1]) for c in chosen}
+
+    # Round-robin across all requested chains (Solana, BSC, Base, Arbitrum, Polygon, Avalanche, Ethereum)
+    # so no single chain can starve Solana or other active chains.
+    cursors: Dict[str, int] = {ch: 0 for ch in chain_order}
+    while len(chosen) < max_contracts:
+        added_in_round = False
+        for ch in chain_order:
+            if len(chosen) >= max_contracts:
+                break
+            pool = by_chain[ch]
+            idx = cursors[ch]
+            while idx < len(pool) and (pool[idx][0], pool[idx][1]) in seen:
+                idx += 1
+            if idx < len(pool):
+                cand = pool[idx]
+                chosen.append(cand)
+                seen.add((cand[0], cand[1]))
+                cursors[ch] = idx + 1
+                added_in_round = True
+            else:
+                cursors[ch] = idx
+        if not added_in_round:
             break
-        if (cand[0], cand[1]) not in seen:
-            chosen.append(cand)
-            seen.add((cand[0], cand[1]))
+
     return chosen
 
 
@@ -283,15 +312,15 @@ def _evaluate_transfer_status(
 
 def scan_all_arbitrage(
     chains: Sequence[str] = DEFAULT_CHAINS,
-    max_contracts: int = 150,
+    max_contracts: int = 750,
     trade_size_usd: float = 500.0,
-    min_liquidity_usd: float = 100_000.0,
-    min_cex_vol_usd: float = 300_000.0,
+    min_liquidity_usd: float = 50_000.0,
+    min_cex_vol_usd: float = 50_000.0,
     dex_swap_fee_pct: float = 0.25,
     hide_suspended: bool = True,
     only_profitable: bool = True,
     min_net_pct: float = 0.0,
-    verify_top_books: int = 24,
+    verify_top_books: int = 36,
     cached_snapshot: Optional[MarketSnapshot] = None,
 ) -> Tuple[List[DexCexOpportunity], List[CexCexOpportunity], dict]:
     t0 = time.time()
@@ -299,21 +328,25 @@ def scan_all_arbitrage(
     effective_min_net = max(0.0, float(min_net_pct)) if only_profitable else float(min_net_pct)
     traps_blocked = 0
 
-    # 1. Select verified contracts (including dedicated BtcTurk coverage) & fetch live DEX pools
+    # 1. Select verified contracts (BtcTurk + balanced multi-chain incl. Solana) & batch-fetch DEX pools
     selected = select_verified_contracts(
         snap,
         chains=chains,
         max_contracts=max_contracts,
         min_cex_vol_usd=min_cex_vol_usd,
     )
-    chunks = [selected[i : i + 3] for i in range(0, len(selected), 3)]
-    dex_pools: Dict[Tuple[str, str], dict] = {}
+    by_chain_selected: Dict[str, List[Tuple[str, str, str]]] = {}
+    for sym, ch, contract, _vol in selected:
+        by_chain_selected.setdefault(ch.lower(), []).append((sym, ch.lower(), contract))
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
-        futs = [
-            ex.submit(_fetch_dex_chunk, [(c[0], c[1], c[2]) for c in ch], min_liquidity_usd)
-            for ch in chunks
-        ]
+    chunks: List[List[Tuple[str, str, str]]] = []
+    for ch_items in by_chain_selected.values():
+        for i in range(0, len(ch_items), DEXSCREENER_BATCH_SIZE):
+            chunks.append(ch_items[i : i + DEXSCREENER_BATCH_SIZE])
+
+    dex_pools: Dict[Tuple[str, str], dict] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
+        futs = [ex.submit(_fetch_dex_chunk, ch, min_liquidity_usd) for ch in chunks]
         for fut in concurrent.futures.as_completed(futs):
             dex_pools.update(fut.result())
 
@@ -655,6 +688,10 @@ def scan_all_arbitrage(
         1 for o in cex_opps if o.grade in ("A+", "A", "B") and o.net_spread_pct > 0
     )
 
+    pools_by_chain: Dict[str, int] = {}
+    for ch, _addr in dex_pools.keys():
+        pools_by_chain[ch] = pools_by_chain.get(ch, 0) + 1
+
     meta = {
         "elapsed_sec": time.time() - t0,
         "timestamp": time.strftime("%H:%M:%S"),
@@ -663,6 +700,7 @@ def scan_all_arbitrage(
         "verified_contracts_total": sum(len(v) for v in snap.contracts.values()),
         "contracts_scanned": len(selected),
         "dex_pools_matched": len(dex_pools),
+        "dex_pools_by_chain": pools_by_chain,
         "tr_dex_pools_matched": tr_dex_pool_count,
         "profitable_count": len(dex_opps) + len(cex_opps),
         "verified_open_count": verified_open,

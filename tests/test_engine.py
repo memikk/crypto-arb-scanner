@@ -177,6 +177,37 @@ class ArbEngineTests(unittest.TestCase):
             self.assertNotEqual(o.grade, "TUZAK")
             self.assertNotEqual(o.symbol, "THIN")
 
+    def test_balanced_multichain_selection_prevents_starvation(self) -> None:
+        from src.cex_feeds import CHAIN_NORMALIZE, NATIVE_WRAPPED_CONTRACTS
+        from src.dex_cex_engine import select_verified_contracts
+
+        self.assertEqual(CHAIN_NORMALIZE["avax_c"], "avalanche")
+        self.assertEqual(CHAIN_NORMALIZE["avaxc-chain"], "avalanche")
+        self.assertIn("SOL", NATIVE_WRAPPED_CONTRACTS)
+        self.assertIn("solana", NATIVE_WRAPPED_CONTRACTS["SOL"])
+
+        # Create 20 huge-volume Ethereum tokens and 10 smaller-volume Solana tokens
+        snap = MarketSnapshot()
+        for i in range(20):
+            sym = f"ETHTOK{i}"
+            snap.quotes[sym] = {
+                "binance": CexQuote("binance", sym, 1.0, 1.01, 0, 0, 10_000_000.0, "https://b", f"{sym}USDT")
+            }
+            snap.contracts[sym] = {"ethereum": ChainStatus("ethereum", f"0x{i:040x}")}
+        for i in range(10):
+            sym = f"SOLTOK{i}"
+            snap.quotes[sym] = {
+                "binance": CexQuote("binance", sym, 1.0, 1.01, 0, 0, 200_000.0, "https://b", f"{sym}USDT")
+            }
+            snap.contracts[sym] = {"solana": ChainStatus("solana", f"So111111111111111111111111111111111111111{i:02d}")}
+
+        # With max_contracts=12 across ("solana", "ethereum"), Solana MUST get 6 slots (not starved!)
+        chosen = select_verified_contracts(snap, chains=("solana", "ethereum"), max_contracts=12, min_cex_vol_usd=50_000.0)
+        sol_count = sum(1 for c in chosen if c[1] == "solana")
+        eth_count = sum(1 for c in chosen if c[1] == "ethereum")
+        self.assertEqual(sol_count, 6)
+        self.assertEqual(eth_count, 6)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -396,11 +396,14 @@ function render() {
   }
 
   // Footer
+  const byChain = meta.dex_pools_by_chain || {};
+  const solPools = byChain.solana || 0;
+  const dexPoolTxt = (meta.dex_pools_matched || 0) + ' DEX havuzu' + (solPools ? ' (Solana: ' + solPools + ')' : '');
   const footerParts = [
     '8 Borsa',
     '7 Ağ',
-    (meta.cex_symbols_loaded || 0) + ' coin',
-    (meta.dex_pools_matched || 0) + ' DEX havuzu',
+    (meta.contracts_scanned || 0) + ' kontrat',
+    dexPoolTxt,
     'Elenen tuzak: ' + (meta.traps_flagged || 0),
     'Telegram: ' + (s.telegram_enabled ? 'Açık' : 'Kapalı'),
   ];
@@ -493,7 +496,8 @@ function openSettings() {
     const c = lastState.config;
     document.getElementById('cfgSize').value = c.trade_size_usd ?? 500;
     document.getElementById('cfgMinNet').value = c.min_net_pct ?? 0.05;
-    document.getElementById('cfgMinLiq').value = c.min_liquidity_usd ?? 100000;
+    document.getElementById('cfgMinLiq').value = c.min_liquidity_usd ?? 50000;
+    document.getElementById('cfgContracts').value = c.max_contracts ?? 750;
     document.getElementById('cfgAlert').value = c.alert_pct ?? 0.50;
     document.getElementById('cfgInterval').value = c.interval_sec ?? 25;
   }
@@ -517,7 +521,8 @@ async function saveSettings(e) {
   e.preventDefault();
   const size = Math.max(50, Number(document.getElementById('cfgSize').value) || 500);
   const minNet = Math.max(0, Number(document.getElementById('cfgMinNet').value) || 0);
-  const minLiq = Math.max(10000, Number(document.getElementById('cfgMinLiq').value) || 100000);
+  const minLiq = Math.max(10000, Number(document.getElementById('cfgMinLiq').value) || 50000);
+  const maxContracts = Math.max(100, Math.min(1500, Number(document.getElementById('cfgContracts').value) || 750));
   const alertPct = Math.max(0.05, Number(document.getElementById('cfgAlert').value) || 0.50);
   const interval = Math.max(10, Math.min(300, Number(document.getElementById('cfgInterval').value) || 25));
 
@@ -527,6 +532,7 @@ async function saveSettings(e) {
     trade_size_usd: size,
     min_net_pct: minNet,
     min_liquidity_usd: minLiq,
+    max_contracts: maxContracts,
     alert_pct: alertPct,
     interval_sec: interval,
   });

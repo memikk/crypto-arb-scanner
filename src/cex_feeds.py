@@ -48,10 +48,26 @@ CHAIN_NORMALIZE: Dict[str, str] = {
     "polygon": "polygon",
     "pol": "polygon",
     "avaxc": "avalanche",
+    "avax_c": "avalanche",
+    "avaxc-chain": "avalanche",
     "avax": "avalanche",
     "avax-c": "avalanche",
     "avalanche": "avalanche",
     "c-chain": "avalanche",
+}
+
+# Canonical 1:1 wrapped native contracts so native L1 coins (SOL, ETH, BNB, AVAX, POL)
+# can also be matched against live DEX pools (exchanges leave contractAddress empty for natives).
+NATIVE_WRAPPED_CONTRACTS: Dict[str, Dict[str, str]] = {
+    "SOL": {"solana": "So11111111111111111111111111111111111111112"},
+    "BNB": {"bsc": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c"},
+    "ETH": {
+        "ethereum": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+        "arbitrum": "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1",
+        "base": "0x4200000000000000000000000000000000000006",
+    },
+    "AVAX": {"avalanche": "0xB31f66AA3C1e785363F0875A1B74E27b85FD66c7"},
+    "POL": {"polygon": "0x0d500B1d8E8eF31E21C99d1Db9A6444d3ADf1270"},
 }
 
 CHAIN_GAS_USD: Dict[str, float] = {
@@ -508,9 +524,13 @@ def _fetch_bitget_chains() -> Tuple[Dict[str, Dict[str, ChainStatus]], Dict[str,
     try:
         resp = http_json("https://api.bitget.com/api/v2/spot/public/coins", timeout=15)
         for cur in (resp or {}).get("data") or []:
-            sym = (cur.get("coin") or "").upper()
-            if not sym:
+            raw_coin = (cur.get("coin") or "").strip()
+            if not raw_coin:
                 continue
+            # Skip Bitget synthetic tokenized equities (e.g. rNVDA, rSPY, rAAPL) which starve real crypto slots
+            if raw_coin.startswith("r") and len(raw_coin) >= 2 and raw_coin[1:].isupper():
+                continue
+            sym = raw_coin.upper()
             for ch in cur.get("chains") or []:
                 chain = _norm_chain(ch.get("chain") or "")
                 addr = (ch.get("contractAddress") or "").strip()
@@ -609,5 +629,22 @@ def fetch_market_snapshot(include_chain_registry: bool = True) -> MarketSnapshot
                         best_group = max(counts.values(), key=len)
                         if len(best_group) >= 2:
                             snap.contracts.setdefault(sym, {})[chain] = best_group[0]
+
+            # Add canonical wrapped native contracts (SOL, ETH, BNB, AVAX, POL)
+            for sym, chain_map in NATIVE_WRAPPED_CONTRACTS.items():
+                if sym not in snap.quotes:
+                    continue
+                for chain, addr in chain_map.items():
+                    snap.contracts.setdefault(sym, {}).setdefault(
+                        chain,
+                        ChainStatus(
+                            chain=chain,
+                            contract=addr,
+                            deposit_enabled=True,
+                            withdraw_enabled=True,
+                            withdraw_fee_tokens=0.0,
+                            source_exchange="native_wrapped",
+                        ),
+                    )
 
     return snap

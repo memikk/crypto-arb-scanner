@@ -135,11 +135,11 @@ def run_once(args: argparse.Namespace, notifier: TelegramNotifier) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Pro Multi-Chain DEX Pool <-> 8-CEX Arbitrage Scanner v3.0")
-    parser.add_argument("--chains", default="bsc,solana,base,arbitrum,polygon,avalanche,ethereum")
-    parser.add_argument("--contracts", type=int, default=150)
+    parser.add_argument("--chains", default="solana,bsc,base,arbitrum,polygon,avalanche,ethereum")
+    parser.add_argument("--contracts", type=int, default=750)
     parser.add_argument("--trade-size", type=float, default=500.0)
-    parser.add_argument("--min-liq", type=float, default=100000.0)
-    parser.add_argument("--min-vol", type=float, default=300000.0)
+    parser.add_argument("--min-liq", type=float, default=50000.0)
+    parser.add_argument("--min-vol", type=float, default=50000.0)
     parser.add_argument("--min-net", type=float, default=0.05, help="Minimum net profit %% (must be >= 0)")
     parser.add_argument("--alert-pct", type=float, default=0.60)
     parser.add_argument("--only-btcturk", action="store_true", help="Only BtcTurk opportunities")

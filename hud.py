@@ -37,11 +37,11 @@ STATE_LOCK = threading.Lock()
 TRIGGER_EVENT = threading.Event()
 
 CONFIG: Dict[str, object] = {
-    "chains": ["bsc", "solana", "base", "arbitrum", "polygon", "avalanche", "ethereum"],
+    "chains": ["solana", "bsc", "base", "arbitrum", "polygon", "avalanche", "ethereum"],
     "trade_size_usd": 500.0,
-    "min_liquidity_usd": 100000.0,
-    "min_cex_vol_usd": 300000.0,
-    "max_contracts": 150,
+    "min_liquidity_usd": 50000.0,
+    "min_cex_vol_usd": 50000.0,
+    "max_contracts": 750,
     "min_net_pct": 0.05,
     "alert_pct": 0.50,
     "interval_sec": 25,
@@ -281,6 +281,8 @@ class Handler(BaseHTTPRequestHandler):
                         CONFIG["trade_size_usd"] = max(50.0, float(data["trade_size_usd"]))
                     if "min_liquidity_usd" in data:
                         CONFIG["min_liquidity_usd"] = max(10000.0, float(data["min_liquidity_usd"]))
+                    if "max_contracts" in data:
+                        CONFIG["max_contracts"] = max(100, min(1500, int(data["max_contracts"])))
                     if "min_net_pct" in data:
                         CONFIG["min_net_pct"] = max(0.0, float(data["min_net_pct"]))
                     if "alert_pct" in data:
@@ -309,11 +311,13 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--interval", type=int, default=25)
     parser.add_argument("--trade-size", type=float, default=500.0)
+    parser.add_argument("--contracts", type=int, default=750)
     parser.add_argument("--min-net", type=float, default=0.05)
     args = parser.parse_args()
 
     CONFIG["interval_sec"] = max(10, args.interval)
     CONFIG["trade_size_usd"] = max(50.0, args.trade_size)
+    CONFIG["max_contracts"] = max(100, min(1500, args.contracts))
     CONFIG["min_net_pct"] = max(0.0, args.min_net)
     LATEST["config"] = dict(CONFIG)
 
