@@ -1,7 +1,7 @@
-"""9-Exchange Live Spot Orderbook & 3-Source Verified Contract / Transfer-Status Registry.
+"""8-Exchange Live Spot Orderbook & 3-Source Verified Contract / Transfer-Status Registry.
 
 100% public unauthenticated REST APIs (ZERO API keys required):
-  Global CEX (6):
+  Global CEX (7):
     - Binance : bid/ask + 24h volume
     - Bybit   : bid/ask + 24h turnover
     - OKX     : bid/ask + 24h volume
@@ -9,9 +9,8 @@
     - KuCoin  : bid/ask + 24h volume + verified contracts, deposit/withdraw status & withdraw fees
     - Bitget  : bid/ask + 24h volume + verified contracts, deposit/withdraw status, withdraw fees & congestion
     - MEXC    : bid/ask + 24h volume
-  Turkish CEX (2):
+  Turkish CEX (1):
     - BtcTurk : direct *_USDT pairs + *_TRY pairs converted via live USDT/TRY bid/ask
-    - Paribu  : direct *_USDT pairs + *_TL pairs converted via live USDT/TL bid/ask
 """
 
 from __future__ import annotations
@@ -85,8 +84,6 @@ CEX_TAKER_FEE_PCT: Dict[str, float] = {
     "mexc": 0.05,
     "btcturk": 0.20,
     "btcturk_try": 0.30,  # includes TRY <-> USDT leg
-    "paribu": 0.25,
-    "paribu_try": 0.35,   # includes TL <-> USDT leg
 }
 
 
@@ -127,7 +124,7 @@ class MarketSnapshot:
     contracts: Dict[str, Dict[str, ChainStatus]] = field(default_factory=dict)
     # {exchange: {base_symbol: {chain: (dep_ok, wd_ok, wd_fee_tokens)}}}
     exchange_chain_status: Dict[str, Dict[str, Dict[str, Tuple[bool, bool, float]]]] = field(default_factory=dict)
-    # Live USDT/TRY rates across exchanges: {"btcturk": (bid, ask), "paribu": (bid, ask), "binance": (bid, ask)}
+    # Live USDT/TRY rates across exchanges: {"btcturk": (bid, ask), "binance": (bid, ask)}
     usdt_try_rates: Dict[str, Tuple[float, float]] = field(default_factory=dict)
     errors: List[str] = field(default_factory=list)
 
@@ -437,64 +434,6 @@ def _fetch_btcturk() -> Tuple[Dict[str, CexQuote], Dict[str, CexQuote], Optional
         return out_usdt, out_try, usdt_try_rate, f"btcturk: {e}"
 
 
-def _fetch_paribu() -> Tuple[Dict[str, CexQuote], Dict[str, CexQuote], Optional[Tuple[float, float]], Optional[str]]:
-    out_usdt: Dict[str, CexQuote] = {}
-    out_try: Dict[str, CexQuote] = {}
-    usdt_try_rate: Optional[Tuple[float, float]] = None
-    try:
-        data = http_json("https://www.paribu.com/ticker", timeout=12)
-        if not isinstance(data, dict):
-            return out_usdt, out_try, None, "paribu: unexpected payload"
-        ut = data.get("USDT_TL") or {}
-        u_bid = float(ut.get("highestBid") or 0)
-        u_ask = float(ut.get("lowestAsk") or 0)
-        if u_bid > 0 and u_ask > 0:
-            usdt_try_rate = (u_bid, u_ask)
-
-        for pair_key, it in data.items():
-            if not isinstance(it, dict) or "_" not in pair_key:
-                continue
-            base, denom = pair_key.split("_", 1)
-            base = base.upper()
-            bid = float(it.get("highestBid") or 0)
-            ask = float(it.get("lowestAsk") or 0)
-            vol_base = float(it.get("volume") or 0)
-            if not base or bid <= 0 or ask <= 0:
-                continue
-
-            if denom == "USDT":
-                mid = 0.5 * (bid + ask)
-                out_usdt[base] = CexQuote(
-                    exchange="paribu",
-                    symbol=base,
-                    bid=bid,
-                    ask=ask,
-                    bid_usd=0.0,
-                    ask_usd=0.0,
-                    vol24h_usd=vol_base * mid,
-                    url=f"https://www.paribu.com/markets/{base.lower()}_usdt",
-                    raw_pair=pair_key,
-                )
-            elif denom == "TL" and base != "USDT" and u_bid > 0 and u_ask > 0:
-                bid_usd = bid / u_ask
-                ask_usd = ask / u_bid
-                mid_usd = 0.5 * (bid_usd + ask_usd)
-                out_try[base] = CexQuote(
-                    exchange="paribu_try",
-                    symbol=base,
-                    bid=bid_usd,
-                    ask=ask_usd,
-                    bid_usd=0.0,
-                    ask_usd=0.0,
-                    vol24h_usd=vol_base * mid_usd,
-                    url=f"https://www.paribu.com/markets/{base.lower()}_tl",
-                    raw_pair=pair_key,
-                )
-        return out_usdt, out_try, usdt_try_rate, None
-    except Exception as e:
-        return out_usdt, out_try, usdt_try_rate, f"paribu: {e}"
-
-
 def _fetch_kucoin_chains() -> Tuple[Dict[str, Dict[str, ChainStatus]], Dict[str, Dict[str, Tuple[bool, bool, float]]], Optional[str]]:
     contracts: Dict[str, Dict[str, ChainStatus]] = {}
     status_map: Dict[str, Dict[str, Tuple[bool, bool, float]]] = {}
@@ -596,9 +535,9 @@ def _fetch_bitget_chains() -> Tuple[Dict[str, Dict[str, ChainStatus]], Dict[str,
 
 
 def fetch_market_snapshot(include_chain_registry: bool = True) -> MarketSnapshot:
-    """Fetch all 9 exchanges (6 Global + BtcTurk + Paribu) and 3-source contract registries in parallel."""
+    """Fetch all 8 exchanges (7 Global + BtcTurk) and 3-source contract registries in parallel."""
     snap = MarketSnapshot()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=11) as ex:
         f_bn = ex.submit(_fetch_binance)
         f_bb = ex.submit(_fetch_bybit)
         f_ok = ex.submit(_fetch_okx)
@@ -607,7 +546,6 @@ def fetch_market_snapshot(include_chain_registry: bool = True) -> MarketSnapshot
         f_bg = ex.submit(_fetch_bitget)
         f_mx = ex.submit(_fetch_mexc)
         f_bt = ex.submit(_fetch_btcturk)
-        f_pb = ex.submit(_fetch_paribu)
         f_kc_ch = ex.submit(_fetch_kucoin_chains) if include_chain_registry else None
         f_gt_ch = ex.submit(_fetch_gate_chains) if include_chain_registry else None
         f_bg_ch = ex.submit(_fetch_bitget_chains) if include_chain_registry else None
@@ -633,15 +571,6 @@ def fetch_market_snapshot(include_chain_registry: bool = True) -> MarketSnapshot
         if bt_rate:
             snap.usdt_try_rates["btcturk"] = bt_rate
         for qmap in (bt_u, bt_t):
-            for sym, q in qmap.items():
-                snap.quotes.setdefault(sym, {})[q.exchange] = q
-
-        pb_u, pb_t, pb_rate, pb_err = f_pb.result()
-        if pb_err:
-            snap.errors.append(pb_err)
-        if pb_rate:
-            snap.usdt_try_rates["paribu"] = pb_rate
-        for qmap in (pb_u, pb_t):
             for sym, q in qmap.items():
                 snap.quotes.setdefault(sym, {})[q.exchange] = q
 

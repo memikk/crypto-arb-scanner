@@ -1,12 +1,13 @@
-"""Pro-Grade Multi-Chain DEX Pool <-> 9-CEX & Cross-CEX Arbitrage Engine (v2.0).
+"""Pro-Grade Multi-Chain DEX Pool <-> 8-CEX & Cross-CEX Arbitrage Engine (v3.0).
 
-Upgrades over v1:
-  - 9 live exchanges: Binance, Bybit, OKX, Gate.io, KuCoin, Bitget, MEXC, BtcTurk (USDT+TRY), Paribu (USDT+TL).
-  - Dedicated contract selection for BtcTurk & Paribu tokens across ALL 7 chains
+Features:
+  - 8 live exchanges: Binance, Bybit, OKX, Gate.io, KuCoin, Bitget, MEXC, BtcTurk (USDT+TRY).
+  - Dedicated contract selection for BtcTurk tokens across ALL 7 chains
     (BSC, Solana, Base, Arbitrum, Polygon, Avalanche, Ethereum) so DEX <-> BtcTurk
-    and DEX <-> Paribu opportunities are NEVER dropped or starved out!
+    opportunities are never starved out.
   - Preserves per-exchange rows (no silent deletion of BtcTurk when another CEX is slightly higher).
-  - Live Level-2 Order-Book VWAP & depth verification on top candidates (eliminates thin-book traps!).
+  - Live Level-2 Order-Book VWAP & depth verification on top candidates across all 8 exchanges.
+  - Strict profitable-only filtering (net_spread_pct > 0, net_profit_usd > 0, traps excluded).
   - Quant Quality Score (0-100) and Grade (A+, A, B, C, TUZAK) per opportunity.
 """
 
@@ -93,6 +94,7 @@ class CexCexOpportunity:
     buy_url: str
     sell_url: str
     warning: str = ""
+    total_fee_pct: float = 0.0
 
 
 def _score_and_grade(
@@ -206,7 +208,7 @@ def select_verified_contracts(
     max_contracts: int = 150,
     min_cex_vol_usd: float = 300_000.0,
 ) -> List[Tuple[str, str, str, float]]:
-    """Select verified contracts, guaranteeing dedicated coverage for BtcTurk & Paribu coins!"""
+    """Select verified contracts, guaranteeing dedicated coverage for BtcTurk coins."""
     chain_set = {c.lower() for c in chains}
     tr_candidates: List[Tuple[str, str, str, float]] = []
     global_candidates: List[Tuple[str, str, str, float]] = []
@@ -219,7 +221,7 @@ def select_verified_contracts(
             continue
 
         tr_vol = max(
-            (q.vol24h_usd for ex, q in ex_quotes.items() if ex.startswith(("btcturk", "paribu"))),
+            (q.vol24h_usd for ex, q in ex_quotes.items() if ex.startswith("btcturk")),
             default=0.0,
         )
         global_vol = max((q.vol24h_usd for q in ex_quotes.values()), default=0.0)
@@ -227,7 +229,7 @@ def select_verified_contracts(
         for chain, cinfo in sym_contracts.items():
             if chain not in chain_set:
                 continue
-            # Always prioritize BtcTurk / Paribu listed tokens that have real local volume (>= $35k)
+            # Prioritize BtcTurk-listed tokens that have real local volume (>= $35k)
             if tr_vol >= 35_000.0:
                 tr_candidates.append((sym, chain, cinfo.contract, tr_vol))
             elif global_vol >= min_cex_vol_usd:
@@ -236,8 +238,8 @@ def select_verified_contracts(
     tr_candidates.sort(key=lambda x: x[3], reverse=True)
     global_candidates.sort(key=lambda x: x[3], reverse=True)
 
-    # Reserve up to 55% of slots for BtcTurk/Paribu tokens so DEX <-> BtcTurk/Paribu is ALWAYS rich!
-    tr_quota = min(len(tr_candidates), int(max_contracts * 0.55))
+    # Reserve up to 45% of slots for BtcTurk tokens so DEX <-> BtcTurk coverage stays rich
+    tr_quota = min(len(tr_candidates), int(max_contracts * 0.45))
     chosen = tr_candidates[:tr_quota]
     seen = {(c[0], c[1]) for c in chosen}
     for cand in global_candidates:
@@ -286,14 +288,18 @@ def scan_all_arbitrage(
     min_liquidity_usd: float = 100_000.0,
     min_cex_vol_usd: float = 300_000.0,
     dex_swap_fee_pct: float = 0.25,
-    hide_suspended: bool = False,
-    verify_top_books: int = 18,
+    hide_suspended: bool = True,
+    only_profitable: bool = True,
+    min_net_pct: float = 0.0,
+    verify_top_books: int = 24,
     cached_snapshot: Optional[MarketSnapshot] = None,
 ) -> Tuple[List[DexCexOpportunity], List[CexCexOpportunity], dict]:
     t0 = time.time()
     snap = cached_snapshot if cached_snapshot is not None else fetch_market_snapshot(include_chain_registry=True)
+    effective_min_net = max(0.0, float(min_net_pct)) if only_profitable else float(min_net_pct)
+    traps_blocked = 0
 
-    # 1. Select verified contracts (including dedicated BtcTurk/Paribu coverage) & fetch live DEX pools
+    # 1. Select verified contracts (including dedicated BtcTurk coverage) & fetch live DEX pools
     selected = select_verified_contracts(
         snap,
         chains=chains,
@@ -311,7 +317,7 @@ def scan_all_arbitrage(
         for fut in concurrent.futures.as_completed(futs):
             dex_pools.update(fut.result())
 
-    # Build ALL (symbol, chain, cex_exchange) opportunities without erasing BtcTurk/Paribu!
+    # Build (symbol, chain, cex_exchange) opportunities across all 8 exchanges
     dex_opps: List[DexCexOpportunity] = []
     dex_quote_lookup: Dict[int, Tuple[CexQuote, str]] = {}
     tr_dex_pool_count = 0
@@ -328,11 +334,11 @@ def scan_all_arbitrage(
         gas_pct = (CHAIN_GAS_USD.get(chain, 0.25) / max(trade_size_usd, 1.0)) * 100.0
 
         ex_quotes = snap.quotes.get(sym, {})
-        if any(ex.startswith(("btcturk", "paribu")) for ex in ex_quotes):
+        if any(ex.startswith("btcturk") for ex in ex_quotes):
             tr_dex_pool_count += 1
 
         for ex_name, q in ex_quotes.items():
-            is_tr = ex_name.startswith(("btcturk", "paribu"))
+            is_tr = ex_name.startswith("btcturk")
             ex_min_vol = 30_000.0 if is_tr else min_cex_vol_usd * 0.4
             if q.vol24h_usd < ex_min_vol:
                 continue
@@ -357,16 +363,20 @@ def scan_all_arbitrage(
                 book_side = "ask"
 
             t_status, wd_fee_tokens, warn = _evaluate_transfer_status(snap, ex_name, sym, chain, direction)
-            if hide_suspended and t_status == "SUSPENDED_TRAP":
-                continue
+            if t_status == "SUSPENDED_TRAP":
+                traps_blocked += 1
+                if hide_suspended or only_profitable:
+                    continue
 
             wd_fee_pct = ((wd_fee_tokens * cex_ref) / max(trade_size_usd, 1.0)) * 100.0 if direction == "CEX -> DEX" else 0.0
             total_fee_pct = dex_swap_fee_pct + cex_fee + gas_pct + wd_fee_pct
             net_pct = gross - dex_slip_pct - total_fee_pct
             net_usd = trade_size_usd * (net_pct / 100.0)
 
-            # Keep meaningful spreads (all TR pairs >= -0.60% so BtcTurk/Paribu tab is always informative; global >= -0.20%)
-            if net_pct < (-0.65 if is_tr else -0.20) and t_status != "SUSPENDED_TRAP":
+            if only_profitable:
+                if net_pct <= effective_min_net or net_usd <= 0.0:
+                    continue
+            elif net_pct < (-0.65 if is_tr else -0.20) and t_status != "SUSPENDED_TRAP":
                 continue
 
             score, grade = _score_and_grade(
@@ -404,9 +414,9 @@ def scan_all_arbitrage(
             dex_quote_lookup[id(opp)] = (q, book_side)
             dex_opps.append(opp)
 
-    # 2. Cross-CEX Arbitrage Scan across all 9 exchanges
+    # 2. Cross-CEX Arbitrage Scan across all 8 exchanges
     cex_opps: List[CexCexOpportunity] = []
-    cex_quote_lookup: Dict[int, Tuple[CexQuote, CexQuote]] = {}
+    cex_quote_lookup: Dict[int, Tuple[CexQuote, CexQuote, float]] = {}
 
     for sym, ex_map in snap.quotes.items():
         if sym in SKIP_SYMBOLS or len(ex_map) < 2:
@@ -414,12 +424,12 @@ def scan_all_arbitrage(
         valid_ex = [
             q
             for q in ex_map.values()
-            if q.vol24h_usd >= (30_000.0 if q.exchange.startswith(("btcturk", "paribu")) else min_cex_vol_usd)
+            if q.vol24h_usd >= (30_000.0 if q.exchange.startswith("btcturk") else min_cex_vol_usd)
         ]
         if len(valid_ex) < 2:
             continue
 
-        # Emit best global cross-CEX pair AND best Turkish cross-CEX pair if present
+        # Emit best global cross-CEX pair AND best BtcTurk cross-CEX pair if present
         pairs_to_check: List[Tuple[CexQuote, CexQuote, float]] = []
         best_global: Optional[Tuple[CexQuote, CexQuote, float]] = None
         best_tr: Optional[Tuple[CexQuote, CexQuote, float]] = None
@@ -430,14 +440,12 @@ def scan_all_arbitrage(
                     continue
                 if q_buy.exchange.startswith("btcturk") and q_sell.exchange.startswith("btcturk"):
                     continue
-                if q_buy.exchange.startswith("paribu") and q_sell.exchange.startswith("paribu"):
-                    continue
                 if q_sell.bid / q_buy.ask > 1.30:
                     continue
                 g_val = (q_sell.bid - q_buy.ask) / q_buy.ask * 100.0
                 if best_global is None or g_val > best_global[2]:
                     best_global = (q_buy, q_sell, g_val)
-                involves_tr = q_buy.exchange.startswith(("btcturk", "paribu")) or q_sell.exchange.startswith(("btcturk", "paribu"))
+                involves_tr = q_buy.exchange.startswith("btcturk") or q_sell.exchange.startswith("btcturk")
                 if involves_tr and (best_tr is None or g_val > best_tr[2]):
                     best_tr = (q_buy, q_sell, g_val)
 
@@ -483,11 +491,19 @@ def scan_all_arbitrage(
                 elif buy_reg is not None and sell_reg is not None:
                     t_status = "OPEN_VERIFIED"
 
-            if hide_suspended and t_status == "SUSPENDED_TRAP":
-                continue
+            if t_status == "SUSPENDED_TRAP":
+                traps_blocked += 1
+                if hide_suspended or only_profitable:
+                    continue
 
-            net_pct = gross - buy_fee - sell_fee - wd_fee_pct
-            if net_pct < 0.0 and t_status != "SUSPENDED_TRAP":
+            total_fee_pct = buy_fee + sell_fee + wd_fee_pct
+            net_pct = gross - total_fee_pct
+            net_usd = trade_size_usd * (net_pct / 100.0)
+
+            if only_profitable:
+                if net_pct <= effective_min_net or net_usd <= 0.0:
+                    continue
+            elif net_pct < 0.0 and t_status != "SUSPENDED_TRAP":
                 continue
 
             score, grade = _score_and_grade(net_pct, t_status, False, True, 0.0, trade_size_usd)
@@ -500,7 +516,7 @@ def scan_all_arbitrage(
                 gross_spread_pct=gross,
                 book_slippage_pct=0.0,
                 net_spread_pct=net_pct,
-                net_profit_usd=trade_size_usd * (net_pct / 100.0),
+                net_profit_usd=net_usd,
                 trade_size_usd=trade_size_usd,
                 min_vol24h_usd=min(best_buy.vol24h_usd, best_sell.vol24h_usd),
                 book_verified=False,
@@ -513,18 +529,18 @@ def scan_all_arbitrage(
                 buy_url=best_buy.url,
                 sell_url=best_sell.url,
                 warning=warn,
+                total_fee_pct=total_fee_pct,
             )
-            cex_quote_lookup[id(opp)] = (best_buy, best_sell)
+            cex_quote_lookup[id(opp)] = (best_buy, best_sell, wd_fee_pct)
             cex_opps.append(opp)
 
-    # 3. LIVE LEVEL-2 ORDERBOOK VWAP VERIFICATION on top global + top BtcTurk candidates!
+    # 3. LIVE LEVEL-2 ORDERBOOK VWAP VERIFICATION on top global + top BtcTurk candidates
     dex_opps.sort(key=lambda o: (o.transfer_status != "SUSPENDED_TRAP", o.net_spread_pct), reverse=True)
     cex_opps.sort(key=lambda o: (o.transfer_status != "SUSPENDED_TRAP", o.net_spread_pct), reverse=True)
 
     if verify_top_books > 0:
         ob_reqs: List[Tuple[str, CexQuote, str]] = []
-        # Pick top global DEX opps + top BtcTurk DEX opps
-        top_dex_verify = dex_opps[: max(6, verify_top_books // 2)]
+        top_dex_verify = dex_opps[: max(8, verify_top_books // 2)]
         tr_dex_verify = [o for o in dex_opps if o.cex_exchange.startswith("btcturk")][:6]
         seen_ids: Set[int] = set()
         for o in top_dex_verify + tr_dex_verify:
@@ -534,16 +550,15 @@ def scan_all_arbitrage(
             q, side = dex_quote_lookup[id(o)]
             ob_reqs.append((f"d:{q.exchange}:{q.raw_pair}:{side}", q, side))
 
-        # Pick top global CEX opps + top BtcTurk CEX opps
-        top_cex_verify = cex_opps[: max(6, verify_top_books // 2)]
+        top_cex_verify = cex_opps[: max(8, verify_top_books // 2)]
         tr_cex_verify = [
             o for o in cex_opps if o.buy_exchange.startswith("btcturk") or o.sell_exchange.startswith("btcturk")
-        ][:5]
+        ][:6]
         for o in top_cex_verify + tr_cex_verify:
             if id(o) in seen_ids or o.transfer_status == "SUSPENDED_TRAP":
                 continue
             seen_ids.add(id(o))
-            qb, qs = cex_quote_lookup[id(o)]
+            qb, qs, _wd = cex_quote_lookup[id(o)]
             ob_reqs.append((f"c:{qb.exchange}:{qb.raw_pair}:ask", qb, "ask"))
             ob_reqs.append((f"c:{qs.exchange}:{qs.raw_pair}:bid", qs, "bid"))
 
@@ -569,6 +584,7 @@ def scan_all_arbitrage(
             if not dc.sufficient:
                 o.transfer_status = "THIN_BOOK"
                 o.warning = f"SIG DEFTER! Borsada ${trade_size_usd:.0f} karsilayacak derinlik yok (${dc.depth_usd_150bp:.0f})"
+                traps_blocked += 1
             o.score, o.grade = _score_and_grade(
                 o.net_spread_pct,
                 o.transfer_status,
@@ -582,7 +598,7 @@ def scan_all_arbitrage(
 
         # Apply exact L2 VWAP to Cross-CEX opps
         for o in cex_opps:
-            qb, qs = cex_quote_lookup[id(o)]
+            qb, qs, wd_fee_pct = cex_quote_lookup[id(o)]
             dc_buy = depth_results.get(f"c:{qb.exchange}:{qb.raw_pair}:ask")
             dc_sell = depth_results.get(f"c:{qs.exchange}:{qs.raw_pair}:bid")
             if not dc_buy and not dc_sell:
@@ -607,11 +623,13 @@ def scan_all_arbitrage(
             o.gross_spread_pct = (o.sell_bid - o.buy_ask) / o.buy_ask * 100.0
             buy_fee = CEX_TAKER_FEE_PCT.get(o.buy_exchange, 0.10)
             sell_fee = CEX_TAKER_FEE_PCT.get(o.sell_exchange, 0.10)
-            o.net_spread_pct = o.gross_spread_pct - buy_fee - sell_fee - 0.05
+            o.total_fee_pct = buy_fee + sell_fee + wd_fee_pct
+            o.net_spread_pct = o.gross_spread_pct - o.total_fee_pct
             o.net_profit_usd = trade_size_usd * (o.net_spread_pct / 100.0)
             if not suff:
                 o.transfer_status = "THIN_BOOK"
                 o.warning = f"SIG DEFTER! ${trade_size_usd:.0f} icin emir defteri yetersiz (${o.min_book_depth_usd:.0f})"
+                traps_blocked += 1
             o.score, o.grade = _score_and_grade(
                 o.net_spread_pct,
                 o.transfer_status,
@@ -621,15 +639,18 @@ def scan_all_arbitrage(
                 trade_size_usd,
             )
 
-    if hide_suspended:
-        dex_opps = [o for o in dex_opps if o.transfer_status not in ("SUSPENDED_TRAP", "THIN_BOOK")]
-        cex_opps = [o for o in cex_opps if o.transfer_status not in ("SUSPENDED_TRAP", "THIN_BOOK")]
+    if hide_suspended or only_profitable:
+        dex_opps = [o for o in dex_opps if o.transfer_status not in ("SUSPENDED_TRAP", "THIN_BOOK") and o.grade != "TUZAK"]
+        cex_opps = [o for o in cex_opps if o.transfer_status not in ("SUSPENDED_TRAP", "THIN_BOOK") and o.grade != "TUZAK"]
+
+    if only_profitable:
+        dex_opps = [o for o in dex_opps if o.net_spread_pct > effective_min_net and o.net_profit_usd > 0.0]
+        cex_opps = [o for o in cex_opps if o.net_spread_pct > effective_min_net and o.net_profit_usd > 0.0]
 
     # Final rank by (not trap, score, net_spread_pct)
     dex_opps.sort(key=lambda o: (o.grade != "TUZAK", o.score, o.net_spread_pct), reverse=True)
     cex_opps.sort(key=lambda o: (o.grade != "TUZAK", o.score, o.net_spread_pct), reverse=True)
 
-    traps_blocked = sum(1 for o in dex_opps if o.grade == "TUZAK") + sum(1 for o in cex_opps if o.grade == "TUZAK")
     verified_open = sum(1 for o in dex_opps if o.grade in ("A+", "A", "B") and o.net_spread_pct > 0) + sum(
         1 for o in cex_opps if o.grade in ("A+", "A", "B") and o.net_spread_pct > 0
     )
@@ -637,12 +658,13 @@ def scan_all_arbitrage(
     meta = {
         "elapsed_sec": time.time() - t0,
         "timestamp": time.strftime("%H:%M:%S"),
-        "exchanges_active": 9,
+        "exchanges_active": 8,
         "cex_symbols_loaded": len(snap.quotes),
         "verified_contracts_total": sum(len(v) for v in snap.contracts.values()),
         "contracts_scanned": len(selected),
         "dex_pools_matched": len(dex_pools),
         "tr_dex_pools_matched": tr_dex_pool_count,
+        "profitable_count": len(dex_opps) + len(cex_opps),
         "verified_open_count": verified_open,
         "traps_flagged": traps_blocked,
         "usdt_try_rates": {k: {"bid": v[0], "ask": v[1]} for k, v in snap.usdt_try_rates.items()},

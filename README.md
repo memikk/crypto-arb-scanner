@@ -1,46 +1,65 @@
-# crypto-arb-scanner (v2.0 — Pro Quant Arbitraj Terminali)
+# ARB TERMINAL — Crypto Arbitrage Scanner (v3.0)
 
-**Sıfır dış kütüphane (saf Python 3)** ile çalışan, API anahtarı gerektirmeyen canlı çoklu borsa ve çoklu ağ arbitraj terminali:
+**Sıfır dış kütüphane (saf Python 3)** ile çalışan, API anahtarı gerektirmeyen ve **yalnızca net kârlı arbitraj fırsatlarını** listeleyen canlı çoklu borsa ve çoklu ağ terminali.
 
-- **9 Canlı Borsa:** Binance, Bybit, OKX, Gate.io, KuCoin, Bitget, MEXC + **BtcTurk (`USDT` + `TRY`)** + **Paribu (`USDT` + `TL`)**
-- **7 Blokzincir Ağı:** BSC, Solana, Base, Arbitrum, Polygon, Avalanche, Ethereum (DexScreener canlı havuzları)
-- **3 Kaynaklı Doğrulanmış Kontrat & Transfer Kontrolü:** KuCoin + Gate.io + Bitget ağ kayıtlarından çoğunluk konsensüsüyle doğrulanmış kontrat adresleri ve canlı yatırma/çekme (`deposit/withdraw`) durumu
-- **Gerçek Level-2 Emir Defteri VWAP Doğrulaması (`src/orderbook_verifier.py`):** Sadece vitrin fiyatına bakmaz; en iyi adaylarda BtcTurk, Binance, Bybit, OKX, Gate, KuCoin, Bitget ve MEXC'in gerçek 20 kademeli emir defterini çekip işlem tutarın (`$500`) için gerçek dolum fiyatını (VWAP) hesaplar ve **sığ defter (`SIG DEFTER`)** tuzaklarını eler
-- **Kalite Skoru & Notlandırma (`A+`, `A`, `B`, `C`, `TUZAK`):** Net kâr, açık ağ doğrulaması, L2 defter derinliği, havuz likiditesi ve ağ hızına göre otomatik puanlar
-- **5 Sekmeli Pro Web Terminali (`hud.py`):**
-  1. `DEX Havuzu ↔ 9 Borsa` (satıra tıkla → adım adım USD/TL kâr & kontrat kopyalama penceresi)
-  2. `9 Borsa Arası Spot Matris`
-  3. `🇹🇷 BtcTurk & Paribu Özel` (DEX ↔ TR + TR ↔ Global + canlı `USDT/TRY` kuru ve TL kâr hesabı)
-  4. `Fırsat Geçmişi & CSV İndirme` (bir fırsatın kaç saniye açık kaldığını ve tepe makasını kaydeder)
-  5. `Polymarket Canlı CLOB Emir Defteri & Mantık Çelişkisi`
+## Özellikler
+
+- **8 Canlı Borsa (Tümü L2 Emir Defteri Destekli):** Binance, Bybit, OKX, Gate.io, KuCoin, Bitget, MEXC + **BtcTurk (`USDT` + `TRY`)**
+- **7 Blokzincir Ağı:** Solana, BSC, Base, Arbitrum, Polygon, Avalanche, Ethereum (DexScreener canlı havuzları)
+- **Yalnızca Kârlı Fırsatlar:** Komisyon, ağ gas/çekim ücreti, AMM slipajı ve gerçek L2 emir defteri VWAP slipajı düşüldükten sonra **net kârı pozitif (`> 0%`)** olan fırsatlar listelenir. Kapalı ağlar (`SUSPENDED_TRAP`) ve sığ emir defterleri (`THIN_BOOK`) otomatik olarak elenir.
+- **3 Kaynaklı Kontrat & Transfer Doğrulaması:** KuCoin + Gate.io + Bitget kayıtlarından çoğunluk konsensüsüyle doğrulanmış kontrat adresleri ve canlı yatırma/çekme durumu
+- **Sade & Profesyonel Web Terminali (`hud.py` + `web/`):**
+  - Tek temiz tabloda `Tümü`, `DEX ↔ Borsa`, `Borsa ↔ Borsa`, `BtcTurk` ve `Geçmiş` görünümleri
+  - Satıra tıklayınca 3 adımlı alış-transfer-satış planı, tek tık kontrat kopyalama, USD/TL net kâr ve maliyet dökümü
+  - Üst barda canlı `USDT/TRY` kuru, hızlı işlem tutarı ayarı, sesli bildirim ve CSV dışa aktarım
+
+## Proje Yapısı
+
+```text
+crypto-arb-scanner/
+├── hud.py                  # Web sunucusu ve arka plan tarayıcısı
+├── cli.py                  # Terminal (CLI) tarayıcısı
+├── web/
+│   ├── index.html          # Sade, tek ekran terminal arayüzü
+│   ├── styles.css          # Koyu finansal arayüz stilleri
+│   └── app.js              # Canlı filtreleme, detay penceresi ve bildirimler
+├── src/
+│   ├── cex_feeds.py        # 8 borsa canlı fiyat & 3 kaynaklı kontrat kayıtları
+│   ├── dex_cex_engine.py   # Kâr hesaplama, skorlama ve tuzak eleme motoru
+│   ├── orderbook_verifier.py # Gerçek Level-2 emir defteri VWAP doğrulaması
+│   └── alerts.py           # İsteğe bağlı Telegram bildirimi
+└── tests/
+    └── test_engine.py      # Birim testleri
+```
 
 ---
 
-## Kurulum & Çalıştırma (Ek Paket Yok — Python 3.10+)
+## Kurulum & Çalıştırma (Python 3.10+ — Ek Paket Yok)
 
 ```powershell
-cd C:\Users\gamer
 git clone https://github.com/memikk/crypto-arb-scanner.git
 cd crypto-arb-scanner
 ```
-*(Zaten indirdiysen sadece `git pull` yapman yeterli.)*
+*(Bilgisayarında zaten varsa `git pull` yapman yeterli.)*
 
-### 1) Pro Web Terminali (Önerilen)
+### 1) Web Terminali (Önerilen)
 ```powershell
 python hud.py
 ```
-Ardından tarayıcında `http://127.0.0.1:8765` adresini aç.
+Tarayıcında `http://127.0.0.1:8765` adresini aç.
+
+İsteğe bağlı parametreler:
+```powershell
+python hud.py --port 8765 --interval 25 --trade-size 500 --min-net 0.05
+```
 
 ### 2) Terminal (CLI) Tarayıcısı
 ```powershell
+# Tüm 8 borsa + 7 ağ (yalnızca net kârlı fırsatlar):
+python cli.py --trade-size 500 --min-liq 100000 --watch 25
+
 # Sadece BtcTurk (DEX <-> BtcTurk + BtcTurk <-> Global):
-python cli.py --only-btcturk --hide-suspended --watch 25
-
-# Sadece Türkiye borsaları (BtcTurk + Paribu):
-python cli.py --only-tr --hide-suspended --watch 25
-
-# Tüm 9 borsa + 7 ağ:
-python cli.py --trade-size 500 --min-liq 100000 --hide-suspended --watch 25
+python cli.py --only-btcturk --watch 25
 ```
 
 ### 3) İsteğe Bağlı Telegram Bildirimi
@@ -48,4 +67,9 @@ python cli.py --trade-size 500 --min-liq 100000 --hide-suspended --watch 25
 $env:TELEGRAM_BOT_TOKEN="BOT_TOKENINIZ"
 $env:TELEGRAM_CHAT_ID="CHAT_IDNIZ"
 python hud.py
+```
+
+### Testleri Çalıştırma
+```powershell
+python -m unittest discover -s tests -v
 ```

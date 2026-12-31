@@ -130,7 +130,6 @@ def fetch_single_orderbook_vwap(
             else:
                 levels = [(float(p), float(q)) for p, q in raw]
         else:
-            # Paribu doesn't expose public L2 orderbook without auth; skip gracefully
             return None
     except Exception:
         return None
